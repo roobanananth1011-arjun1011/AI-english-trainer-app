@@ -172,6 +172,7 @@ class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
   }
 
   void _showQuickTrySheet(VoiceCallState state) {
+    final askController = TextEditingController();
     final options = widget.focusMistake != null
         ? <String>[
             widget.focusMistake!.youSaid,
@@ -179,75 +180,171 @@ class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
           ]
         : state.scenario.suggestedReplies;
 
+    const askQuestions = <String>[
+      'What is the difference between since and for?',
+      'How should I introduce myself in an interview?',
+      'How do I ask for leave politely?',
+      'Speak slower please',
+      'Tell me a joke',
+    ];
+
     showModalBottomSheet<void>(
       context: context,
+      isScrollControlled: true,
       backgroundColor: AppColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: <Widget>[
-              Text(
-                'Sample Phrases',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 4),
-              Text(
-                'You can speak directly into the mic, or tap a line below to send it right away.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 14),
-              ...options.map(
-                (phrase) => Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: InkWell(
-                    onTap: () {
-                      Navigator.of(sheetContext).pop();
-                      _bloc.add(SendPracticePhraseRequested(phrase));
-                    },
-                    borderRadius: BorderRadius.circular(14),
-                    child: Container(
-                      width: double.infinity,
-                      padding: const EdgeInsets.all(13),
-                      decoration: BoxDecoration(
-                        color: AppColors.userBubble,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.userBubbleBorder),
-                      ),
-                      child: Row(
-                        children: <Widget>[
-                          const Icon(
-                            Icons.mic_none_rounded,
-                            size: 18,
-                            color: AppColors.primary,
+      builder: (sheetContext) => Padding(
+        padding: EdgeInsets.only(
+          bottom: MediaQuery.of(sheetContext).viewInsets.bottom,
+        ),
+        child: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 16, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: <Widget>[
+                Text(
+                  'Ask Kavya or Reply',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Speak directly into the mic, type any question below, or pick a quick prompt.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: <Widget>[
+                    Expanded(
+                      child: TextField(
+                        controller: askController,
+                        textInputAction: TextInputAction.send,
+                        decoration: InputDecoration(
+                          hintText: 'Ask anything (e.g. "say vs tell?")',
+                          isDense: true,
+                          filled: true,
+                          fillColor: AppColors.surfaceSoft,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(14),
+                            borderSide: BorderSide.none,
                           ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Text(
-                              phrase,
-                              style: const TextStyle(
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                color: AppColors.textPrimary,
-                              ),
+                        ),
+                        onSubmitted: (value) {
+                          final trimmed = value.trim();
+                          if (trimmed.isNotEmpty) {
+                            Navigator.of(sheetContext).pop();
+                            _bloc.add(SendPracticePhraseRequested(trimmed));
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filled(
+                      onPressed: () {
+                        final trimmed = askController.text.trim();
+                        if (trimmed.isNotEmpty) {
+                          Navigator.of(sheetContext).pop();
+                          _bloc.add(SendPracticePhraseRequested(trimmed));
+                        }
+                      },
+                      style: IconButton.styleFrom(
+                        backgroundColor: AppColors.primary,
+                      ),
+                      icon: const Icon(Icons.send_rounded, size: 19),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Ask Kavya a Question',
+                  style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                    color: AppColors.primary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: askQuestions
+                      .map(
+                        (question) => ActionChip(
+                          label: Text(
+                            question,
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.primary,
                             ),
                           ),
-                        ],
+                          backgroundColor: AppColors.primarySoft,
+                          side: BorderSide.none,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          onPressed: () {
+                            Navigator.of(sheetContext).pop();
+                            _bloc.add(SendPracticePhraseRequested(question));
+                          },
+                        ),
+                      )
+                      .toList(),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  'Sample Practice Replies',
+                  style: Theme.of(context).textTheme.labelLarge,
+                ),
+                const SizedBox(height: 8),
+                ...options.map(
+                  (phrase) => Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: InkWell(
+                      onTap: () {
+                        Navigator.of(sheetContext).pop();
+                        _bloc.add(SendPracticePhraseRequested(phrase));
+                      },
+                      borderRadius: BorderRadius.circular(14),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(13),
+                        decoration: BoxDecoration(
+                          color: AppColors.userBubble,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: AppColors.userBubbleBorder),
+                        ),
+                        child: Row(
+                          children: <Widget>[
+                            const Icon(
+                              Icons.mic_none_rounded,
+                              size: 18,
+                              color: AppColors.primary,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                phrase,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textPrimary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
-    );
+    ).whenComplete(askController.dispose);
   }
 
   @override

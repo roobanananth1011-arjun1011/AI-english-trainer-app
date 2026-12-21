@@ -12,6 +12,7 @@ class BetterWayFeedback extends Equatable {
     required this.tip,
     required this.tamilTip,
     required this.category,
+    this.isMistake = true,
   });
 
   final String originalPhrase;
@@ -19,6 +20,7 @@ class BetterWayFeedback extends Equatable {
   final String tip;
   final String tamilTip;
   final MistakeCategory category;
+  final bool isMistake;
 
   @override
   List<Object?> get props => <Object?>[
@@ -27,6 +29,7 @@ class BetterWayFeedback extends Equatable {
     tip,
     tamilTip,
     category,
+    isMistake,
   ];
 }
 

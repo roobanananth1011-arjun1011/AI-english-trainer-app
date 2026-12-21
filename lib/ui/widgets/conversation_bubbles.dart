@@ -119,7 +119,7 @@ class BetterWayCard extends StatelessWidget {
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          'Better Way',
+                          feedback.isMistake ? 'Better Way' : 'Example & Tip',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                             color: AppColors.emerald,
                             fontWeight: FontWeight.w800,

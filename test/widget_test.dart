@@ -14,6 +14,7 @@ import 'package:ai_speaker_partner/data/models/user_settings.dart';
 import 'package:ai_speaker_partner/data/repositories/progress_repository.dart';
 import 'package:ai_speaker_partner/data/repositories/settings_repository.dart';
 import 'package:ai_speaker_partner/data/seed/seed_data.dart';
+import 'package:ai_speaker_partner/services/local_conversation_engine.dart';
 import 'package:ai_speaker_partner/services/mic_capture_service.dart';
 import 'package:ai_speaker_partner/services/soloud_playback_service.dart';
 import 'package:ai_speaker_partner/services/voice_session_service.dart';
@@ -334,5 +335,47 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() => bloc.close());
+  });
+
+  test('LocalConversationEngine answers user questions and gives Tamil+EN feedback', () {
+    final engine = LocalConversationEngine();
+    final scenario = SeedData.findScenario('hr_interview');
+
+    // Grammar Q&A ("I ask, AI answers")
+    final sinceFor = engine.respond(
+      input: 'What is the difference between since and for?',
+      scenario: scenario,
+      tamilModeEnabled: true,
+      userName: 'Rahul',
+    );
+    expect(sinceFor.replyText, contains('duration'));
+    expect(sinceFor.replyText, contains('starting point'));
+    expect(sinceFor.feedback?.tamilTip, isNotEmpty);
+
+    // HR interview coaching question
+    final intro = engine.respond(
+      input: 'How should I introduce myself in an interview?',
+      scenario: scenario,
+      tamilModeEnabled: true,
+      userName: 'Rahul',
+    );
+    expect(intro.replyText, contains('Present-Past-Future'));
+
+    // Speed command
+    final slower = engine.respond(
+      input: 'Can you speak slower please?',
+      scenario: scenario,
+      tamilModeEnabled: true,
+    );
+    expect(slower.speechRateOverride, isNotNull);
+    expect(slower.speechRateOverride!, lessThan(0.45));
+
+    // Expanded mistake detection
+    final tenseFix = engine.respond(
+      input: "I didn't went to office yesterday",
+      scenario: scenario,
+      tamilModeEnabled: true,
+    );
+    expect(tenseFix.feedback?.betterWay.toLowerCase(), contains("didn't go"));
   });
 }

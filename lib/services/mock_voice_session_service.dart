@@ -5,34 +5,34 @@ import 'package:speech_to_text/speech_recognition_error.dart';
 import 'package:speech_to_text/speech_recognition_result.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
-import '../data/models/conversation_turn.dart';
 import '../data/models/mistake_record.dart';
 import '../data/models/scenario.dart';
 import '../data/models/user_settings.dart';
+import 'local_conversation_engine.dart';
 import 'tts_helper.dart';
 import 'voice_session_service.dart';
 
-/// Free real-time on-device voice session powered by `speech_to_text` (mic
-/// listening + live partial transcript) and `flutter_tts` (clear spoken Kavya
-/// replies), matching the PDF Development Tip.
-///
-/// Automatically used when no `GEMINI_API_KEY` is configured so users can speak
-/// directly into the microphone and hear Kavya respond aloud out of the box.
-/// Adding a `GEMINI_API_KEY` upgrades seamlessly to native `gemini_live`
-/// speech-to-speech WebSocket streaming.
+/// Free real-time on-device two-way voice session powered by `speech_to_text`
+/// (live mic listening + partial transcripts), `flutter_tts` (clear spoken
+/// Kavya replies), and [LocalConversationEngine] (rich Q&A, interview coaching,
+/// grammar doubts, and Tamil+EN feedback).
 class MockVoiceSessionService implements VoiceSessionService {
   MockVoiceSessionService({
     SpeechToText? speechToText,
     TtsHelper? ttsHelper,
+    LocalConversationEngine? conversationEngine,
   }) : _speech = speechToText ?? SpeechToText(),
-       _tts = ttsHelper ?? TtsHelper();
+       _tts = ttsHelper ?? TtsHelper(),
+       _engine = conversationEngine ?? LocalConversationEngine();
 
   final StreamController<VoiceSessionEvent> _events =
       StreamController<VoiceSessionEvent>.broadcast();
   final SpeechToText _speech;
   final TtsHelper _tts;
+  final LocalConversationEngine _engine;
 
   PracticeScenario? _scenario;
+  UserSettings? _settings;
   MistakeRecord? _focusMistake;
   bool _tamilModeEnabled = true;
   bool _closed = false;
@@ -40,7 +40,7 @@ class MockVoiceSessionService implements VoiceSessionService {
   bool _isSpeaking = false;
   bool _sttAvailable = false;
   String _lastUtterance = '';
-  int _turnIndex = 0;
+  String? _lastKavyaReply;
   Timer? _restartListenTimer;
 
   @override
@@ -60,13 +60,15 @@ class MockVoiceSessionService implements VoiceSessionService {
     MistakeRecord? focusMistake,
   }) async {
     _scenario = scenario;
+    _settings = settings;
     _focusMistake = focusMistake;
     _tamilModeEnabled = tamilModeEnabled;
     _closed = false;
     _isMuted = false;
     _isSpeaking = false;
-    _turnIndex = 0;
     _lastUtterance = '';
+    _lastKavyaReply = null;
+    _engine.reset();
 
     await _tts.initialize();
 
@@ -86,10 +88,10 @@ class MockVoiceSessionService implements VoiceSessionService {
 
     _events.add(const VoiceSessionConnected(isLiveGemini: false));
 
-    // Greet aloud immediately so the user hears Kavya clearly right on call start.
+    // Greet aloud immediately and invite two-way questions!
     final greeting = focusMistake != null
-        ? 'Let us practice that sentence together! Try saying: ${focusMistake.betterWay}'
-        : scenario.openingPrompt;
+        ? 'Let us practice that sentence together! Try saying: ${focusMistake.betterWay} Or ask me anything about it.'
+        : '${scenario.openingPrompt} You can also ask me any English question anytime!';
     unawaited(_speakKavyaTurn(greeting, appendToTranscript: true));
   }
 
@@ -98,8 +100,6 @@ class MockVoiceSessionService implements VoiceSessionService {
       return;
     }
     if (status == 'done' || status == 'notListening') {
-      // If user spoke a partial phrase without Android firing finalResult,
-      // flush it cleanly before restarting listen.
       if (_lastUtterance.trim().isNotEmpty) {
         final flushed = _lastUtterance.trim();
         _lastUtterance = '';
@@ -153,16 +153,7 @@ class MockVoiceSessionService implements VoiceSessionService {
     try {
       await _speech.listen(
         onResult: _handleSpeechResult,
-        onSoundLevelChange: (double dbLevel) {
-          if (_closed || _isSpeaking) {
-            return;
-          }
-          // Map typical Android/iOS dB range (-2..12 or -40..0) to [0.08, 1.0].
-          final normalized = dbLevel < 0
-              ? ((dbLevel + 35) / 35).clamp(0.08, 1.0)
-              : (dbLevel / 10).clamp(0.08, 1.0);
-          _events.add(VoiceAudioLevelEvent(normalized));
-        },
+        onSoundLevelChange: _emitSoundLevel,
         listenOptions: SpeechListenOptions(
           listenMode: ListenMode.dictation,
           partialResults: true,
@@ -172,20 +163,11 @@ class MockVoiceSessionService implements VoiceSessionService {
           localeId: 'en_IN',
         ),
       );
-    } catch (error) {
-      // Fallback to default device English locale if `en_IN` isn't installed.
+    } catch (_) {
       try {
         await _speech.listen(
           onResult: _handleSpeechResult,
-          onSoundLevelChange: (double dbLevel) {
-            if (_closed || _isSpeaking) {
-              return;
-            }
-            final normalized = dbLevel < 0
-                ? ((dbLevel + 35) / 35).clamp(0.08, 1.0)
-                : (dbLevel / 10).clamp(0.08, 1.0);
-            _events.add(VoiceAudioLevelEvent(normalized));
-          },
+          onSoundLevelChange: _emitSoundLevel,
           listenOptions: SpeechListenOptions(
             listenMode: ListenMode.dictation,
             partialResults: true,
@@ -198,6 +180,16 @@ class MockVoiceSessionService implements VoiceSessionService {
         debugPrint('Failed to start STT listen: $innerError');
       }
     }
+  }
+
+  void _emitSoundLevel(double dbLevel) {
+    if (_closed || _isSpeaking) {
+      return;
+    }
+    final normalized = dbLevel < 0
+        ? ((dbLevel + 35) / 35).clamp(0.08, 1.0)
+        : (dbLevel / 10).clamp(0.08, 1.0);
+    _events.add(VoiceAudioLevelEvent(normalized));
   }
 
   void _handleSpeechResult(SpeechRecognitionResult result) {
@@ -221,16 +213,25 @@ class MockVoiceSessionService implements VoiceSessionService {
   }
 
   void _processFinalUserUtterance(String text) {
-    if (_closed) {
+    if (_closed || _scenario == null) {
       return;
     }
-    final feedback = _buildFeedbackForInput(text);
-    final replyText = _buildReplyForInput(text);
+    final response = _engine.respond(
+      input: text,
+      scenario: _scenario!,
+      tamilModeEnabled: _tamilModeEnabled,
+      userName: _settings?.userName,
+      focusMistake: _focusMistake,
+      lastKavyaReply: _lastKavyaReply,
+    );
 
-    if (feedback != null) {
-      _events.add(VoiceFeedbackCardEvent(feedback));
+    if (response.speechRateOverride != null) {
+      unawaited(_tts.setSpeechRate(response.speechRateOverride!));
     }
-    unawaited(_speakKavyaTurn(replyText, appendToTranscript: true));
+    if (response.feedback != null) {
+      _events.add(VoiceFeedbackCardEvent(response.feedback!));
+    }
+    unawaited(_speakKavyaTurn(response.replyText, appendToTranscript: true));
   }
 
   Future<void> _speakKavyaTurn(
@@ -247,6 +248,7 @@ class MockVoiceSessionService implements VoiceSessionService {
       } catch (_) {}
     }
 
+    _lastKavyaReply = text;
     _isSpeaking = true;
     _events.add(const VoiceKavyaSpeakingStateEvent(isSpeaking: true));
     if (appendToTranscript) {
@@ -254,7 +256,6 @@ class MockVoiceSessionService implements VoiceSessionService {
     }
     _events.add(const VoiceAudioLevelEvent(0.58));
 
-    // Speak aloud through phone speaker using flutter_tts.
     await _tts.speak(text);
 
     if (_closed || !_isSpeaking) {
@@ -295,9 +296,7 @@ class MockVoiceSessionService implements VoiceSessionService {
   }
 
   @override
-  void sendMicPcmChunk(Uint8List pcm16kBytes) {
-    // Unused because `managesOwnMicAndSpeaker == true`.
-  }
+  void sendMicPcmChunk(Uint8List pcm16kBytes) {}
 
   @override
   void updateTamilMode(bool enabled) {
@@ -321,210 +320,7 @@ class MockVoiceSessionService implements VoiceSessionService {
     _processFinalUserUtterance(cleaned);
   }
 
-  /// Convenience alias for barge-in tests / manual interrupt button.
   void triggerSimulatedInterrupt() => interruptPlayback();
-
-  BetterWayFeedback? _buildFeedbackForInput(String input) {
-    final trimmed = input.trim();
-    final lower = trimmed.toLowerCase();
-
-    if (lower.contains('am having') || lower.contains('software field')) {
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: 'I have three years of experience in the software field.',
-        tip: 'Use "I have" instead of "I am having" when talking about experience.',
-        tamilTip: _tamilModeEnabled
-            ? 'அனுபவத்தைக் கூறும்போது "I have" பயன்படுத்த வேண்டும், "I am having" அல்ல.'
-            : '',
-        category: MistakeCategory.tenses,
-      );
-    }
-
-    final inDayMatch = RegExp(
-      r'\bin\s+(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b',
-      caseSensitive: false,
-    ).firstMatch(trimmed);
-    if (inDayMatch != null) {
-      final day = inDayMatch.group(1)!;
-      final capitalized = '${day[0].toUpperCase()}${day.substring(1).toLowerCase()}';
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: trimmed.replaceRange(
-          inDayMatch.start,
-          inDayMatch.end,
-          'on $capitalized',
-        ),
-        tip: 'Use "on" before days of the week (e.g. on $capitalized).',
-        tamilTip: _tamilModeEnabled
-            ? 'கிழமைகளுக்கு முன் எப்போதும் "on" பயன்படுத்த வேண்டும் ("on $capitalized").'
-            : '',
-        category: MistakeCategory.prepositions,
-      );
-    }
-
-    if (lower.contains('yesterday') &&
-        (lower.contains('am going') ||
-            lower.contains('i go ') ||
-            lower.contains('am waking') ||
-            lower.contains('i wake '))) {
-      final corrected = trimmed
-          .replaceAll(RegExp(r'\bam going\b', caseSensitive: false), 'went')
-          .replaceAll(RegExp(r'\bi go\b', caseSensitive: false), 'I went')
-          .replaceAll(RegExp(r'\bam waking\b', caseSensitive: false), 'woke')
-          .replaceAll(RegExp(r'\bi wake\b', caseSensitive: false), 'I woke');
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: corrected,
-        tip: 'Use past tense ("went" / "woke") with past markers like "yesterday".',
-        tamilTip: _tamilModeEnabled
-            ? '"yesterday" போன்ற கடந்த கால சொற்களுக்கு Past Tense பயன்படுத்த வேண்டும்.'
-            : '',
-        category: MistakeCategory.tenses,
-      );
-    }
-
-    if (lower.contains('discuss about')) {
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: trimmed.replaceAll(
-          RegExp(r'\bdiscuss about\b', caseSensitive: false),
-          'discuss',
-        ),
-        tip: 'Skip "about" after the verb "discuss".',
-        tamilTip: _tamilModeEnabled
-            ? '"discuss" என்ற சொல்லுக்கு பிறகு "about" தேவையில்லை.'
-            : '',
-        category: MistakeCategory.vocabulary,
-      );
-    }
-
-    if (lower.contains('revert back') || lower.contains('repeat back')) {
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: trimmed
-            .replaceAll(RegExp(r'\brevert back\b', caseSensitive: false), 'reply')
-            .replaceAll(RegExp(r'\brepeat back\b', caseSensitive: false), 'repeat'),
-        tip: 'Drop "back" after "repeat" or use "reply" instead of "revert back".',
-        tamilTip: _tamilModeEnabled
-            ? '"repeat back" என்பதற்கு பதிலாக "repeat" மட்டும் சொன்னால் போதும்.'
-            : '',
-        category: MistakeCategory.vocabulary,
-      );
-    }
-
-    if (lower.contains('go for walking')) {
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: trimmed.replaceAll(
-          RegExp(r'\bgo for walking\b', caseSensitive: false),
-          'go for a walk',
-        ),
-        tip: 'Say "go for a walk" instead of "go for walking".',
-        tamilTip: _tamilModeEnabled
-            ? 'நடைபயிற்சி செல்ல "go for a walk" என்று சொல்வது இயல்பானது.'
-            : '',
-        category: MistakeCategory.vocabulary,
-      );
-    }
-
-    if (lower.contains('suggest me')) {
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: trimmed.replaceAll(
-          RegExp(r'\bsuggest me\b', caseSensitive: false),
-          'suggest',
-        ),
-        tip: 'Say "suggest some places to me" or simply "suggest some places".',
-        tamilTip: _tamilModeEnabled
-            ? '"suggest me" என்பதற்கு பதிலாக "suggest" அல்லது "suggest to me" பயன்படுத்துங்கள்.'
-            : '',
-        category: MistakeCategory.prepositions,
-      );
-    }
-
-    if (lower.contains('very much passionate')) {
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: trimmed.replaceAll(
-          RegExp(r'\bvery much passionate\b', caseSensitive: false),
-          'passionate',
-        ),
-        tip: 'Skip "very much" before "passionate" — "really passionate" sounds natural.',
-        tamilTip: _tamilModeEnabled
-            ? '"really passionate" என்று சொல்வது இயல்பான ஆங்கிலம்.'
-            : '',
-        category: MistakeCategory.vocabulary,
-      );
-    }
-
-    if (trimmed.split(RegExp(r'\s+')).length >= 3 && _focusMistake == null) {
-      return BetterWayFeedback(
-        originalPhrase: trimmed,
-        betterWay: trimmed,
-        tip: 'Nice clear sentence! Keep going with steady natural pacing.',
-        tamilTip: _tamilModeEnabled
-            ? 'அருமை! உங்கள் வாக்கியம் தெளிவாக உள்ளது. இதே வேகத்தில் தொடருங்கள்.'
-            : '',
-        category: MistakeCategory.vocabulary,
-      );
-    }
-
-    return null;
-  }
-
-  String _buildReplyForInput(String input) {
-    final scenario = _scenario;
-    final lower = input.toLowerCase();
-    final turn = _turnIndex++;
-
-    if (lower.contains('hint')) {
-      final hint =
-          scenario?.sampleHint ?? 'Try speaking one short sentence about your day.';
-      return 'Take your time! $hint';
-    }
-
-    if (_focusMistake != null &&
-        lower.contains(
-          _focusMistake!.betterWay.toLowerCase().split(' ').take(3).join(' '),
-        )) {
-      return 'Oh nice, you nailed it! That sounded confident and natural. Try saying it one more time at a relaxed pace.';
-    }
-
-    final replies = switch (scenario?.id) {
-      'hr_interview' => const <String>[
-        "That's great! Could you tell me about a challenging project you worked on?",
-        'Nice answer! What was your favorite part about working with your team?',
-        'Got it! Where do you see your career growing in the next two years?',
-      ],
-      'daily_routine' => const <String>[
-        'Got it, sounds like a nice rhythm! What helps you unwind in the evening?',
-        'Oh nice! Do you usually cook at home or grab something quick?',
-        'That sounds super organized! How do you usually spend your Sunday morning?',
-      ],
-      'office_calls' => const <String>[
-        'Sounds clear! Are there any blockers you need help with before Monday?',
-        'Got it, thanks for the update. Should we schedule a quick review call tomorrow?',
-        'Makes total sense! Could you share the ETA with the QA team today?',
-      ],
-      'travel_airport' => const <String>[
-        "Of course, I've saved a window seat for you. How many bags are you checking in?",
-        'Great! Your boarding gate is B12. Would you like directions to the lounge?',
-        'All set! Is there anything else I can help you with before boarding?',
-      ],
-      'public_speaking' => const <String>[
-        'Nice crisp opening! What key takeaway do you want the audience to remember most?',
-        'Good energy! How would you handle a tough question from a stakeholder?',
-        'Strong point! Try summarizing that idea in one short punchy line.',
-      ],
-      _ => const <String>[
-        "Oh nice! I'd love to hear more about that — what made it special for you?",
-        'That sounds fun! Who did you enjoy spending time with?',
-        'Got it! What are you looking forward to next this week?',
-      ],
-    };
-
-    return replies[turn % replies.length];
-  }
 
   @override
   Future<void> disconnect() async {

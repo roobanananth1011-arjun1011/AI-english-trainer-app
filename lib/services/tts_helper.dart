@@ -12,8 +12,19 @@ class TtsHelper {
   FlutterTts? _tts;
   bool _initialized = false;
   bool _available = true;
+  double _speechRate = 0.49;
 
   FlutterTts _instance() => _tts ??= FlutterTts();
+
+  Future<void> setSpeechRate(double rate) async {
+    _speechRate = rate.clamp(0.32, 0.72);
+    if (!_initialized || !_available) {
+      return;
+    }
+    try {
+      await _instance().setSpeechRate(_speechRate);
+    } catch (_) {}
+  }
 
   Future<void> initialize({
     VoidCallback? onStart,
@@ -27,7 +38,7 @@ class TtsHelper {
       final tts = _instance();
       if (!_initialized) {
         await tts.setVolume(1.0);
-        await tts.setSpeechRate(0.49);
+        await tts.setSpeechRate(_speechRate);
         await tts.setPitch(1.04);
         await tts.awaitSpeakCompletion(true);
         await _selectPreferredEnglishVoice(tts);

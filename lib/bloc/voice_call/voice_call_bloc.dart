@@ -417,8 +417,9 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
 
     final updatedMistakes = List<MistakeRecord>.from(state.recordedMistakes);
     final changed =
+        feedback.isMistake &&
         feedback.originalPhrase.trim().toLowerCase() !=
-        feedback.betterWay.trim().toLowerCase();
+            feedback.betterWay.trim().toLowerCase();
     if (changed) {
       updatedMistakes.add(
         MistakeRecord(
