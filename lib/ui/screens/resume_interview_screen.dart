@@ -32,6 +32,7 @@ class ResumeInterviewScreen extends StatefulWidget {
 class _ResumeInterviewScreenState extends State<ResumeInterviewScreen> {
   final TextEditingController _pasteController = TextEditingController();
   ParsedResume? _parsedResume;
+  Set<String> _usedKeys = <String>{};
   bool _isParsing = false;
   bool _showPasteBox = false;
   String? _error;
@@ -94,6 +95,7 @@ B.E. Computer Science and Engineering, Anna University
         excludedQuestionKeys: usedKeys,
       );
       setState(() {
+        _usedKeys = usedKeys;
         _parsedResume = parsed;
         _isParsing = false;
       });
@@ -122,6 +124,7 @@ B.E. Computer Science and Engineering, Anna University
     if (!mounted) return;
     setState(() {
       _error = null;
+      _usedKeys = usedKeys;
       _parsedResume = ResumeAnalyzerService.analyze(
         rawText: text,
         fileName: fileName,
@@ -146,11 +149,125 @@ B.E. Computer Science and Engineering, Anna University
     };
     if (!mounted) return;
     setState(() {
+      _usedKeys = usedKeys;
       _parsedResume = ResumeAnalyzerService.regenerateQuestions(
         existing,
         excludedQuestionKeys: usedKeys,
       );
     });
+  }
+
+  void _openFullBankSheet(ParsedResume resume) {
+    final bank = resume.questionBank.isNotEmpty
+        ? resume.questionBank
+        : resume.questions;
+    var query = '';
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(26)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (context, setModalState) {
+          final filtered = bank.where((q) {
+            if (query.trim().isEmpty) return true;
+            final lower = query.toLowerCase();
+            return q.question.toLowerCase().contains(lower) ||
+                q.category.toLowerCase().contains(lower);
+          }).toList();
+          return DraggableScrollableSheet(
+            initialChildSize: 0.85,
+            minChildSize: 0.5,
+            maxChildSize: 0.94,
+            expand: false,
+            builder: (_, scrollController) => Column(
+              children: <Widget>[
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: <Widget>[
+                      Center(
+                        child: Container(
+                          width: 40,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: AppColors.border,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Full ${bank.length}-Question Resume Bank',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      TextField(
+                        onChanged: (v) => setModalState(() => query = v),
+                        decoration: InputDecoration(
+                          hintText: 'Search skills, projects, STAR, HR...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 19),
+                          isDense: true,
+                          filled: true,
+                          fillColor: AppColors.surfaceSoft,
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView.separated(
+                    controller: scrollController,
+                    padding: const EdgeInsets.fromLTRB(18, 4, 18, 24),
+                    itemCount: filtered.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (_, idx) {
+                      final q = filtered[idx];
+                      return Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AppColors.background,
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: AppColors.border),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: <Widget>[
+                            Text(
+                              '#${q.index + 1} • ${q.category}',
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              q.question,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -370,7 +487,59 @@ B.E. Computer Science and Engineering, Anna University
             if (resume != null) ...<Widget>[
               const SizedBox(height: 18),
               _ResumeAnalysisCard(resume: resume),
-              const SizedBox(height: 14),
+              const SizedBox(height: 10),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: BoxDecoration(
+                  color: AppColors.primarySoft,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: <Widget>[
+                    const Icon(
+                      Icons.library_books_rounded,
+                      size: 19,
+                      color: AppColors.primary,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: <Widget>[
+                          Text(
+                            '${resume.questionBank.length}-Question Bank Ready',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: AppColors.primary,
+                            ),
+                          ),
+                          Text(
+                            'Shuffles 30 per session • ${resume.questionBank.skip(1).where((q) => !_usedKeys.contains(ResumeAnalyzerService.questionKey(q))).length} unseen left',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: AppColors.textSecondary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: () => _openFullBankSheet(resume),
+                      child: const Text(
+                        'View All',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               SizedBox(
                 width: double.infinity,
                 child: FilledButton.icon(
@@ -397,7 +566,7 @@ B.E. Computer Science and Engineering, Anna University
                 children: <Widget>[
                   Expanded(
                     child: Text(
-                      '30 Questions (Q1 Self Intro + 29 Fresh)',
+                      'Session 30 Questions (Q1 Self Intro)',
                       style: Theme.of(context).textTheme.titleMedium?.copyWith(
                         fontSize: 15,
                       ),
@@ -410,7 +579,7 @@ B.E. Computer Science and Engineering, Anna University
                     ),
                     icon: const Icon(Icons.shuffle_rounded, size: 17),
                     label: const Text(
-                      'New Set',
+                      'Shuffle 30',
                       style: TextStyle(fontWeight: FontWeight.w700),
                     ),
                   ),

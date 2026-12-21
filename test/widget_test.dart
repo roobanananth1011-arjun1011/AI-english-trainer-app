@@ -417,27 +417,37 @@ B.E. Computer Science
     );
     expect(parsed.detectedRole, 'Flutter Developer');
     expect(parsed.skills, contains('Flutter'));
+    expect(parsed.questionBank.length, 150);
+    // Every single question in the 150-question bank must be unique!
+    expect(
+      parsed.questionBank.map(ResumeAnalyzerService.questionKey).toSet().length,
+      150,
+    );
     expect(parsed.questions.length, 30);
     expect(parsed.questions.first.category, 'Self Intro');
 
-    // Second interview MUST keep Q1 Self Intro common and pick DIFFERENT Q2–Q30!
-    final firstNonIntroKeys = parsed.questions
-        .skip(1)
-        .map(ResumeAnalyzerService.questionKey)
-        .toSet();
-    final secondRound = ResumeAnalyzerService.regenerateQuestions(
-      parsed,
-      excludedQuestionKeys: firstNonIntroKeys,
-      randomSeed: 42,
-    );
-    expect(secondRound.questions.length, 30);
-    expect(secondRound.questions.first.category, 'Self Intro');
-    final secondNonIntroKeys = secondRound.questions
-        .skip(1)
-        .map(ResumeAnalyzerService.questionKey)
-        .toSet();
-    // All 29 other questions should be completely distinct from round 1!
-    expect(secondNonIntroKeys.intersection(firstNonIntroKeys), isEmpty);
+    // Run 5 consecutive shuffled sessions (5 x 29 = 145 non-intro questions)
+    // and verify Q1 is ALWAYS Self Intro with ZERO repeats across Q2–Q30!
+    final seenNonIntro = <String>{
+      ...parsed.questions.skip(1).map(ResumeAnalyzerService.questionKey),
+    };
+    var current = parsed;
+    for (var round = 2; round <= 5; round++) {
+      current = ResumeAnalyzerService.regenerateQuestions(
+        current,
+        excludedQuestionKeys: seenNonIntro,
+        randomSeed: round * 17,
+      );
+      expect(current.questions.length, 30);
+      expect(current.questions.first.category, 'Self Intro');
+      final roundKeys = current.questions
+          .skip(1)
+          .map(ResumeAnalyzerService.questionKey)
+          .toSet();
+      expect(roundKeys.intersection(seenNonIntro), isEmpty);
+      seenNonIntro.addAll(roundKeys);
+    }
+    expect(seenNonIntro.length, 145);
 
     final report = ResumeAnalyzerService.evaluateInterview(
       resume: parsed,

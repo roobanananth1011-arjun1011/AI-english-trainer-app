@@ -15,6 +15,7 @@ class ParsedResume extends Equatable {
     required this.experienceHighlights,
     required this.education,
     required this.questions,
+    this.questionBank = const <ResumeInterviewQuestion>[],
     required this.analyzedAt,
   });
 
@@ -27,7 +28,12 @@ class ParsedResume extends Equatable {
   final List<String> projects;
   final List<String> experienceHighlights;
   final String education;
+
+  /// The 30 shuffled questions for the active interview session (Q1 Self Intro).
   final List<ResumeInterviewQuestion> questions;
+
+  /// The full 150-question resume-tailored bank generated for this resume.
+  final List<ResumeInterviewQuestion> questionBank;
   final DateTime analyzedAt;
 
   @override
@@ -40,6 +46,7 @@ class ParsedResume extends Equatable {
     projects,
     education,
     questions,
+    questionBank,
   ];
 }
 
