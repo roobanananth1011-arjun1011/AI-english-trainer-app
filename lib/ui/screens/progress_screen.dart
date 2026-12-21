@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../../core/config/app_config.dart';
 import '../../core/theme/app_theme.dart';
-import '../../core/utils/pcm_audio_utils.dart';
 import '../../data/models/mistake_record.dart';
 import '../../data/models/progress_stats.dart';
-import '../../services/soloud_playback_service.dart';
+import '../../services/tts_helper.dart';
 import '../widgets/mistake_card.dart';
 import '../widgets/weekly_speaking_chart.dart';
 
@@ -33,34 +31,28 @@ class ProgressScreen extends StatefulWidget {
 }
 
 class _ProgressScreenState extends State<ProgressScreen> {
-  final SoLoudPlaybackService _replayPlayer = SoLoudPlaybackService();
+  final TtsHelper _ttsHelper = TtsHelper();
   MistakeCategory? _selectedCategory;
 
   @override
   void dispose() {
-    _replayPlayer.dispose();
+    _ttsHelper.dispose();
     super.dispose();
   }
 
   Future<void> _replayPhrase(MistakeRecord mistake) async {
-    final tone = PcmAudioUtils.generateWarmTonePcm(
-      sampleRateHz: AppConfig.outputSampleRateHz,
-      duration: const Duration(milliseconds: 650),
-      baseFrequencyHz: 420.0,
-    );
-    await _replayPlayer.playBufferedClip(tone);
-    if (!mounted) {
-      return;
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            behavior: SnackBarBehavior.floating,
+            duration: const Duration(seconds: 2),
+            content: Text('Speaking: "${mistake.betterWay}"'),
+          ),
+        );
     }
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          duration: const Duration(seconds: 2),
-          content: Text('Better Way: "${mistake.betterWay}"'),
-        ),
-      );
+    await _ttsHelper.speak(mistake.betterWay);
   }
 
   void _showStreakDetails() {

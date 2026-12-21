@@ -138,3 +138,27 @@ final class CallTimerTickInternal extends VoiceCallEvent {
   @override
   List<Object?> get props => <Object?>[elapsed];
 }
+
+final class AudioLevelUpdatedInternal extends VoiceCallEvent {
+  const AudioLevelUpdatedInternal(this.level);
+  final double level;
+
+  @override
+  List<Object?> get props => <Object?>[level];
+}
+
+final class KavyaSpeakingStateInternal extends VoiceCallEvent {
+  const KavyaSpeakingStateInternal({required this.isSpeaking});
+  final bool isSpeaking;
+
+  @override
+  List<Object?> get props => <Object?>[isSpeaking];
+}
+
+final class ReconnectWithNewSettingsRequested extends VoiceCallEvent {
+  const ReconnectWithNewSettingsRequested(this.settings);
+  final UserSettings settings;
+
+  @override
+  List<Object?> get props => <Object?>[settings];
+}

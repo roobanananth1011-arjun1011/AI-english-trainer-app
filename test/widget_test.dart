@@ -153,6 +153,18 @@ class _FakeVoiceSessionService implements VoiceSessionService {
   void updateTamilMode(bool enabled) {}
 
   @override
+  bool get managesOwnMicAndSpeaker => false;
+
+  @override
+  void startListening() {}
+
+  @override
+  void stopListening() {}
+
+  @override
+  void interruptPlayback() {}
+
+  @override
   Future<void> disconnect() async {
     await controller.close();
   }
@@ -312,7 +324,7 @@ void main() {
     expect(find.text('Better Way'), findsOneWidget);
     expect(find.text('Tamil Tip'), findsOneWidget);
     expect(find.text('Tap to listen'), findsOneWidget);
-    expect(find.text('Tap to Speak'), findsOneWidget);
+    expect(find.text('Listening'), findsOneWidget);
     expect(find.text('End'), findsOneWidget);
 
     // Toggle Tamil + EN OFF -> Tamil Tip hides cleanly.

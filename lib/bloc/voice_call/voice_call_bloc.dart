@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../core/config/app_config.dart';
@@ -16,6 +16,7 @@ import '../../services/gemini_live_voice_service.dart';
 import '../../services/mic_capture_service.dart';
 import '../../services/mock_voice_session_service.dart';
 import '../../services/soloud_playback_service.dart';
+import '../../services/tts_helper.dart';
 import '../../services/voice_session_service.dart';
 import 'voice_call_event.dart';
 import 'voice_call_state.dart';
@@ -31,10 +32,12 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     required ProgressRepository progressRepository,
     MicCaptureService? micService,
     SoLoudPlaybackService? playbackService,
+    TtsHelper? ttsHelper,
     VoiceSessionFactory? sessionFactory,
   }) : _progressRepository = progressRepository,
        _micService = micService ?? MicCaptureService(),
        _playbackService = playbackService ?? SoLoudPlaybackService(),
+       _ttsHelper = ttsHelper ?? TtsHelper(),
        _sessionFactory = sessionFactory ?? _defaultSessionFactory,
        super(
          CallConnecting(
@@ -46,6 +49,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
          ),
        ) {
     on<StartCallRequested>(_onStartCall);
+    on<ReconnectWithNewSettingsRequested>(_onReconnectWithNewSettings);
     on<ToggleTamilModeRequested>(_onToggleTamilMode);
     on<ToggleMuteRequested>(_onToggleMute);
     on<ManualInterruptRequested>(_onManualInterrupt);
@@ -53,6 +57,8 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     on<SendPracticePhraseRequested>(_onSendPracticePhrase);
     on<ReplayEntryAudioRequested>(_onReplayEntryAudio);
     on<MicChunkCaptured>(_onMicChunk);
+    on<AudioLevelUpdatedInternal>(_onAudioLevelUpdated);
+    on<KavyaSpeakingStateInternal>(_onKavyaSpeakingState);
     on<SessionConnectedInternal>(_onSessionConnected);
     on<UserTranscriptReceivedInternal>(_onUserTranscript);
     on<KavyaTextReceivedInternal>(_onKavyaText);
@@ -75,6 +81,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
   final ProgressRepository _progressRepository;
   final MicCaptureService _micService;
   final SoLoudPlaybackService _playbackService;
+  final TtsHelper _ttsHelper;
   final VoiceSessionFactory _sessionFactory;
 
   VoiceSessionService? _session;
@@ -127,9 +134,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
               ),
             ),
           ]
-        : (event.settings.hasLiveApiKey
-              ? const <ConversationEntry>[]
-              : SeedData.previewConversationForScenario(event.scenario));
+        : const <ConversationEntry>[];
 
     final service = _sessionFactory(event.settings);
     _session = service;
@@ -149,7 +154,9 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     await _sessionSub?.cancel();
     _sessionSub = service.events.listen(_mapSessionEventToBloc);
 
-    await _playbackService.initialize();
+    if (!service.managesOwnMicAndSpeaker) {
+      await _playbackService.initialize();
+    }
 
     try {
       await service.connect(
@@ -161,6 +168,31 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     } catch (error) {
       add(SessionErrorInternal(error.toString()));
     }
+  }
+
+  Future<void> _onReconnectWithNewSettings(
+    ReconnectWithNewSettingsRequested event,
+    Emitter<VoiceCallState> emit,
+  ) async {
+    _elapsedTimer?.cancel();
+    _interruptResetTimer?.cancel();
+    _replayResetTimer?.cancel();
+    await _micService.stop();
+    await _playbackService.clearAndStopImmediate();
+    await _ttsHelper.stop();
+    await _sessionSub?.cancel();
+    _sessionSub = null;
+    await _session?.disconnect();
+    _session = null;
+
+    await _onStartCall(
+      StartCallRequested(
+        scenario: state.scenario,
+        settings: event.settings,
+        focusMistake: _focusMistake,
+      ),
+      emit,
+    );
   }
 
   void _mapSessionEventToBloc(VoiceSessionEvent event) {
@@ -178,6 +210,10 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
         add(ServerAudioChunkReceivedInternal(pcm24kBytes));
       case VoiceFeedbackCardEvent(:final feedback):
         add(FeedbackCardReceivedInternal(feedback));
+      case VoiceAudioLevelEvent(:final level):
+        add(AudioLevelUpdatedInternal(level));
+      case VoiceKavyaSpeakingStateEvent(:final isSpeaking):
+        add(KavyaSpeakingStateInternal(isSpeaking: isSpeaking));
       case VoiceServerInterruptedEvent():
         add(const ServerInterruptedInternal());
       case VoiceTurnCompleteEvent():
@@ -212,20 +248,32 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
       ),
     );
 
-    if (!state.isMuted) {
-      await _micService.startPcmStream(
-        echoCancellation: _settings.echoCancellation,
-        noiseSuppression: _settings.noiseSuppression,
-        onChunk: (chunk) {
-          if (!isClosed && !_hasEnded) {
-            add(MicChunkCaptured(chunk));
-          }
-        },
-        onError: (_) {
-          // Keep call usable with simulated/text prompts if mic unavailable.
-        },
-      );
+    if (state.isMuted) {
+      return;
     }
+
+    final session = _session;
+    if (session != null && session.managesOwnMicAndSpeaker) {
+      // On-device STT + TTS owns microphone & speaker exclusively.
+      return;
+    }
+
+    await _micService.startPcmStream(
+      echoCancellation: _settings.echoCancellation,
+      noiseSuppression: _settings.noiseSuppression,
+      onChunk: (chunk) {
+        if (!isClosed && !_hasEnded) {
+          add(MicChunkCaptured(chunk));
+        }
+      },
+      onError: (_) {
+        add(
+          const SessionErrorInternal(
+            'Could not access microphone. Please allow mic permission.',
+          ),
+        );
+      },
+    );
   }
 
   void _onMicChunk(MicChunkCaptured event, Emitter<VoiceCallState> emit) {
@@ -258,6 +306,52 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     }
   }
 
+  void _onAudioLevelUpdated(
+    AudioLevelUpdatedInternal event,
+    Emitter<VoiceCallState> emit,
+  ) {
+    if (state is CallEnded || state.isMuted) {
+      return;
+    }
+    emit(
+      _copyActiveState(
+        audioLevel: (event.level * 0.65 + state.audioLevel * 0.35).clamp(
+          0.08,
+          1.0,
+        ),
+      ),
+    );
+  }
+
+  void _onKavyaSpeakingState(
+    KavyaSpeakingStateInternal event,
+    Emitter<VoiceCallState> emit,
+  ) {
+    if (state is CallEnded) {
+      return;
+    }
+    emit(
+      Streaming(
+        phase: event.isSpeaking
+            ? StreamingPhase.speaking
+            : StreamingPhase.listening,
+        scenario: state.scenario,
+        tamilModeEnabled: state.tamilModeEnabled,
+        isLiveGemini: state.isLiveGemini,
+        isMuted: state.isMuted,
+        audioLevel: event.isSpeaking ? 0.56 : 0.14,
+        elapsed: state.elapsed,
+        entries: state.entries,
+        activeHint: state.activeHint,
+        recordedMistakes: state.recordedMistakes,
+        replayingEntryId: state.replayingEntryId,
+        errorMessage: state.errorMessage,
+        showHintBanner: state.showHintBanner,
+        interruptionsCount: state.interruptionsCount,
+      ),
+    );
+  }
+
   void _onUserTranscript(
     UserTranscriptReceivedInternal event,
     Emitter<VoiceCallState> emit,
@@ -284,7 +378,9 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
       final index = updated.indexWhere((entry) => entry.id == _activeUserEntryId);
       if (index != -1) {
         final existing = updated[index];
-        final mergedText = event.isFinal && trimmed.length >= existing.text.length
+        final mergedText =
+            (_session?.managesOwnMicAndSpeaker ?? false) ||
+                (event.isFinal && trimmed.length >= existing.text.length)
             ? trimmed
             : (existing.text.endsWith(trimmed)
                   ? existing.text
@@ -319,7 +415,6 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
         ),
       );
 
-    // Record genuine corrections (where phrasing changed) into Firestore ledger.
     final updatedMistakes = List<MistakeRecord>.from(state.recordedMistakes);
     final changed =
         feedback.originalPhrase.trim().toLowerCase() !=
@@ -386,7 +481,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
         tamilModeEnabled: state.tamilModeEnabled,
         isLiveGemini: state.isLiveGemini,
         isMuted: state.isMuted,
-        audioLevel: state.audioLevel.clamp(0.28, 1.0),
+        audioLevel: state.audioLevel.clamp(0.32, 1.0),
         elapsed: state.elapsed,
         entries: updated,
         activeHint: state.activeHint,
@@ -414,7 +509,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
         tamilModeEnabled: state.tamilModeEnabled,
         isLiveGemini: state.isLiveGemini,
         isMuted: state.isMuted,
-        audioLevel: (rms * 0.72 + state.audioLevel * 0.28).clamp(0.2, 1.0),
+        audioLevel: (rms * 0.72 + state.audioLevel * 0.28).clamp(0.24, 1.0),
         elapsed: state.elapsed,
         entries: state.entries,
         activeHint: state.activeHint,
@@ -431,8 +526,9 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     ServerInterruptedInternal event,
     Emitter<VoiceCallState> emit,
   ) async {
-    // Immediate barge-in rule: clear & stop local flutter_soloud buffer now.
+    // Immediate barge-in rule: clear & stop local playback buffer now.
     await _playbackService.clearAndStopImmediate();
+    await _ttsHelper.stop();
     _finalizeActiveKavyaEntry(emit, interrupted: true);
 
     emit(
@@ -446,7 +542,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
         entries: state.entries,
         activeHint: state.activeHint,
         recordedMistakes: state.recordedMistakes,
-        replayingEntryId: state.replayingEntryId,
+        replayingEntryId: null,
         showHintBanner: state.showHintBanner,
         interruptionsCount: state.interruptionsCount + 1,
       ),
@@ -515,7 +611,9 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
       return entry.copyWith(
         isStreaming: false,
         audioBytes: mergedAudio.isNotEmpty ? mergedAudio : entry.audioBytes,
-        audioDuration: duration > Duration.zero ? duration : entry.audioDuration,
+        audioDuration: duration > Duration.zero
+            ? duration
+            : Duration(seconds: (entry.text.split(' ').length / 2.6).ceil().clamp(2, 12)),
       );
     }).toList();
   }
@@ -534,18 +632,27 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     Emitter<VoiceCallState> emit,
   ) async {
     final nextMuted = !state.isMuted;
-    if (nextMuted) {
-      await _micService.stop();
-    } else if (state is! CallEnded) {
-      await _micService.startPcmStream(
-        echoCancellation: _settings.echoCancellation,
-        noiseSuppression: _settings.noiseSuppression,
-        onChunk: (chunk) {
-          if (!isClosed && !_hasEnded) {
-            add(MicChunkCaptured(chunk));
-          }
-        },
-      );
+    final session = _session;
+    if (session != null && session.managesOwnMicAndSpeaker) {
+      if (nextMuted) {
+        session.stopListening();
+      } else {
+        session.startListening();
+      }
+    } else {
+      if (nextMuted) {
+        await _micService.stop();
+      } else if (state is! CallEnded) {
+        await _micService.startPcmStream(
+          echoCancellation: _settings.echoCancellation,
+          noiseSuppression: _settings.noiseSuppression,
+          onChunk: (chunk) {
+            if (!isClosed && !_hasEnded) {
+              add(MicChunkCaptured(chunk));
+            }
+          },
+        );
+      }
     }
     emit(
       _copyActiveState(
@@ -560,11 +667,12 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     Emitter<VoiceCallState> emit,
   ) async {
     final session = _session;
-    if (session is MockVoiceSessionService) {
-      session.triggerSimulatedInterrupt();
+    if (session != null && session.managesOwnMicAndSpeaker) {
+      session.interruptPlayback();
       return;
     }
     await _playbackService.clearAndStopImmediate();
+    await _ttsHelper.stop();
     add(const ServerInterruptedInternal());
   }
 
@@ -601,31 +709,37 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     if (target == null) {
       return;
     }
-    final bytes = (target.audioBytes != null && target.audioBytes!.isNotEmpty)
-        ? target.audioBytes!
-        : PcmAudioUtils.generateWarmTonePcm(
-            sampleRateHz: AppConfig.outputSampleRateHz,
-            duration: const Duration(milliseconds: 950),
-          );
-    final duration = PcmAudioUtils.estimateDuration(
-      bytes.length,
-      sampleRateHz: AppConfig.outputSampleRateHz,
-    );
 
     emit(_copyActiveState(replayingEntryId: event.entryId));
-    await _playbackService.playBufferedClip(bytes);
 
-    _replayResetTimer?.cancel();
-    _replayResetTimer = Timer(
-      duration > const Duration(milliseconds: 300)
-          ? duration
-          : const Duration(milliseconds: 900),
-      () {
-        if (!isClosed && state.replayingEntryId == event.entryId) {
-          add(const ServerTurnCompleteInternal());
+    if (target.audioBytes != null && target.audioBytes!.isNotEmpty) {
+      final duration = PcmAudioUtils.estimateDuration(
+        target.audioBytes!.length,
+        sampleRateHz: AppConfig.outputSampleRateHz,
+      );
+      await _playbackService.playBufferedClip(target.audioBytes!);
+      _replayResetTimer?.cancel();
+      _replayResetTimer = Timer(
+        duration > const Duration(milliseconds: 300)
+            ? duration
+            : const Duration(milliseconds: 900),
+        () {
+          if (!isClosed && state.replayingEntryId == event.entryId) {
+            add(const ServerTurnCompleteInternal());
+          }
+        },
+      );
+    } else {
+      // Speak Kavya's sentence aloud loudly and clearly using on-device TTS.
+      _session?.stopListening();
+      await _ttsHelper.speak(target.text);
+      if (!isClosed && state.replayingEntryId == event.entryId) {
+        add(const ServerTurnCompleteInternal());
+        if (!state.isMuted) {
+          _session?.startListening();
         }
-      },
-    );
+      }
+    }
   }
 
   void _onSessionError(
@@ -656,6 +770,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
 
     await _micService.stop();
     await _playbackService.clearAndStopImmediate();
+    await _ttsHelper.stop();
     await _sessionSub?.cancel();
     _sessionSub = null;
     await _session?.disconnect();
@@ -788,6 +903,7 @@ class VoiceCallBloc extends Bloc<VoiceCallEvent, VoiceCallState> {
     await _session?.disconnect();
     await _micService.dispose();
     await _playbackService.dispose();
+    await _ttsHelper.dispose();
     return super.close();
   }
 }

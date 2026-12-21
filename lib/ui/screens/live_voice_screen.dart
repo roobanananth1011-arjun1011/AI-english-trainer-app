@@ -24,6 +24,7 @@ class LiveVoiceScreen extends StatefulWidget {
     required this.progressRepository,
     required this.onCallFinished,
     required this.onOpenMistakesTab,
+    this.onSettingsUpdated,
     this.focusMistake,
     this.blocOverride,
   });
@@ -33,6 +34,7 @@ class LiveVoiceScreen extends StatefulWidget {
   final ProgressRepository progressRepository;
   final VoidCallback onCallFinished;
   final VoidCallback onOpenMistakesTab;
+  final ValueChanged<UserSettings>? onSettingsUpdated;
   final MistakeRecord? focusMistake;
   final VoiceCallBloc? blocOverride;
 
@@ -43,12 +45,14 @@ class LiveVoiceScreen extends StatefulWidget {
 class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
   late final VoiceCallBloc _bloc;
   late final bool _ownsBloc;
+  late UserSettings _currentSettings;
   final ScrollController _scrollController = ScrollController();
   bool _summaryShown = false;
 
   @override
   void initState() {
     super.initState();
+    _currentSettings = widget.settings;
     if (widget.blocOverride != null) {
       _bloc = widget.blocOverride!;
       _ownsBloc = false;
@@ -88,6 +92,56 @@ class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
         );
       }
     });
+  }
+
+  Future<void> _showGeminiKeyDialog() async {
+    final controller = TextEditingController(text: _currentSettings.geminiApiKey);
+    final savedKey = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Connect Gemini Live Voice'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: <Widget>[
+            const Text(
+              'Right now Kavya uses free on-device speech & speaker voice. Paste your Gemini API key to upgrade to ultra-natural real-time Gemini Live speech-to-speech:',
+              style: TextStyle(fontSize: 13),
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: controller,
+              obscureText: true,
+              decoration: const InputDecoration(
+                labelText: 'Gemini API Key',
+                hintText: 'AIza...',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: <Widget>[
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('Use On-Device Voice'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.of(dialogContext).pop(controller.text.trim()),
+            style: FilledButton.styleFrom(backgroundColor: AppColors.primary),
+            child: const Text('Connect Live'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    if (savedKey != null && savedKey.isNotEmpty && mounted) {
+      final updated = _currentSettings.copyWith(geminiApiKey: savedKey);
+      setState(() => _currentSettings = updated);
+      widget.onSettingsUpdated?.call(updated);
+      _bloc.add(ReconnectWithNewSettingsRequested(updated));
+    }
   }
 
   void _showSummaryModal(CallEnded state) {
@@ -139,12 +193,12 @@ class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: <Widget>[
               Text(
-                'Try Saying a Sample Line',
+                'Sample Phrases',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
               const SizedBox(height: 4),
               Text(
-                'Tap any line to test Kavya\'s real-time reply & Better Way feedback.',
+                'You can speak directly into the mic, or tap a line below to send it right away.',
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               const SizedBox(height: 14),
@@ -332,28 +386,63 @@ class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
                                     ),
                                   ],
                                 ),
-                                if (!state.isLiveGemini &&
-                                    !widget.settings.hasLiveApiKey) ...<Widget>[
-                                  const SizedBox(height: 8),
+                                const SizedBox(height: 8),
+                                if (state.isLiveGemini)
                                   Container(
                                     padding: const EdgeInsets.symmetric(
                                       horizontal: 10,
-                                      vertical: 5,
+                                      vertical: 4,
                                     ),
                                     decoration: BoxDecoration(
-                                      color: AppColors.amberSoft,
+                                      color: AppColors.emeraldSoft,
                                       borderRadius: BorderRadius.circular(999),
                                     ),
-                                    child: const Text(
-                                      'Interactive Preview • Add Gemini API Key in Profile for live voice',
-                                      style: TextStyle(
+                                    child: Text(
+                                      'Gemini Live • ${_currentSettings.liveModel}',
+                                      style: const TextStyle(
                                         fontSize: 10.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: Color(0xFF92400E),
+                                        fontWeight: FontWeight.w700,
+                                        color: AppColors.emerald,
+                                      ),
+                                    ),
+                                  )
+                                else
+                                  InkWell(
+                                    onTap: _showGeminiKeyDialog,
+                                    borderRadius: BorderRadius.circular(999),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 11,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: AppColors.amberSoft,
+                                        borderRadius: BorderRadius.circular(999),
+                                      ),
+                                      child: const Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: <Widget>[
+                                          Icon(
+                                            Icons.auto_awesome_rounded,
+                                            size: 13,
+                                            color: Color(0xFFB45309),
+                                          ),
+                                          SizedBox(width: 5),
+                                          Flexible(
+                                            child: Text(
+                                              'On-Device Voice • Tap to connect Gemini Live',
+                                              style: TextStyle(
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFF92400E),
+                                              ),
+                                              overflow: TextOverflow.ellipsis,
+                                            ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
-                                ],
                                 if (state.errorMessage != null) ...<Widget>[
                                   const SizedBox(height: 8),
                                   Container(
@@ -423,37 +512,58 @@ class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
                             ),
                           ),
                         ),
-                        SliverPadding(
-                          padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-                          sliver: SliverList.separated(
-                            itemCount: state.entries.length,
-                            separatorBuilder: (_, _) =>
-                                const SizedBox(height: 11),
-                            itemBuilder: (context, index) {
-                              final entry = state.entries[index];
-                              return switch (entry.kind) {
-                                ConversationEntryKind.user => UserSpeechBubble(
-                                  entry: entry,
+                        if (state.entries.isEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 28,
+                                vertical: 18,
+                              ),
+                              child: Text(
+                                isConnecting
+                                    ? 'Opening live voice session with Kavya...'
+                                    : 'Speak naturally into your microphone — Kavya is listening and will reply aloud.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 13.5,
+                                  color: AppColors.textMuted,
                                 ),
-                                ConversationEntryKind.betterWay =>
-                                  entry.feedback != null
-                                      ? BetterWayCard(
-                                          feedback: entry.feedback!,
-                                          showTamilTip: state.tamilModeEnabled,
-                                        )
-                                      : const SizedBox.shrink(),
-                                ConversationEntryKind.kavya => KavyaReplyBubble(
-                                  entry: entry,
-                                  isReplaying:
-                                      state.replayingEntryId == entry.id,
-                                  onReplay: () => _bloc.add(
-                                    ReplayEntryAudioRequested(entry.id),
+                              ),
+                            ),
+                          )
+                        else
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                            sliver: SliverList.separated(
+                              itemCount: state.entries.length,
+                              separatorBuilder: (_, _) =>
+                                  const SizedBox(height: 11),
+                              itemBuilder: (context, index) {
+                                final entry = state.entries[index];
+                                return switch (entry.kind) {
+                                  ConversationEntryKind.user => UserSpeechBubble(
+                                    entry: entry,
                                   ),
-                                ),
-                              };
-                            },
+                                  ConversationEntryKind.betterWay =>
+                                    entry.feedback != null
+                                        ? BetterWayCard(
+                                            feedback: entry.feedback!,
+                                            showTamilTip: state.tamilModeEnabled,
+                                          )
+                                        : const SizedBox.shrink(),
+                                  ConversationEntryKind.kavya =>
+                                    KavyaReplyBubble(
+                                      entry: entry,
+                                      isReplaying:
+                                          state.replayingEntryId == entry.id,
+                                      onReplay: () => _bloc.add(
+                                        ReplayEntryAudioRequested(entry.id),
+                                      ),
+                                    ),
+                                };
+                              },
+                            ),
                           ),
-                        ),
                       ],
                     ),
                   ),
@@ -467,13 +577,11 @@ class _LiveVoiceScreenState extends State<LiveVoiceScreen> {
                       if (isSpeaking) {
                         // Instant barge-in interruption!
                         _bloc.add(const ManualInterruptRequested());
-                      } else if (!state.isLiveGemini) {
-                        _showQuickTrySheet(state);
                       } else {
                         _bloc.add(const ToggleMuteRequested());
                       }
                     },
-                    onLongPressMic: () => _bloc.add(const ToggleMuteRequested()),
+                    onLongPressMic: () => _showQuickTrySheet(state),
                     onTapEnd: () => _bloc.add(const EndCallRequested()),
                   ),
                 ],
@@ -696,8 +804,8 @@ class _BottomCallControls extends StatelessWidget {
                       isSpeaking
                           ? 'Interrupt'
                           : isMuted
-                          ? 'Muted'
-                          : 'Tap to Speak',
+                          ? 'Tap to Speak'
+                          : 'Listening',
                       style: const TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w700,

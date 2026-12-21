@@ -101,6 +101,7 @@ class _KavyaAppState extends State<KavyaApp> {
           settings: _settings,
           progressRepository: widget.progressRepository,
           focusMistake: focusMistake,
+          onSettingsUpdated: _updateSettings,
           onCallFinished: _refreshProgress,
           onOpenMistakesTab: () {
             if (mounted) {

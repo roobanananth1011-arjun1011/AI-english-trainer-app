@@ -33,6 +33,18 @@ class GeminiLiveVoiceService implements VoiceSessionService {
   bool get isLiveGemini => true;
 
   @override
+  bool get managesOwnMicAndSpeaker => false;
+
+  @override
+  void startListening() {}
+
+  @override
+  void stopListening() {}
+
+  @override
+  void interruptPlayback() {}
+
+  @override
   Future<void> connect({
     required PracticeScenario scenario,
     required UserSettings settings,

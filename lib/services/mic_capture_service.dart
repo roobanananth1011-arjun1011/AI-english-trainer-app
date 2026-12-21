@@ -6,7 +6,7 @@ import 'package:record/record.dart';
 import '../core/config/app_config.dart';
 
 /// Captures microphone audio as Linear PCM 16-bit, 16,000 Hz mono chunks
-/// with hardware echo cancellation and noise suppression enabled.
+/// with hardware echo cancellation, noise suppression, and speakerphone routing.
 class MicCaptureService {
   MicCaptureService({AudioRecorder? recorder}) : _recorder = recorder;
 
@@ -50,6 +50,12 @@ class MicCaptureService {
         echoCancel: echoCancellation,
         noiseSuppress: noiseSuppression,
         autoGain: true,
+        androidConfig: const AndroidRecordConfig(
+          audioSource: AndroidAudioSource.voiceCommunication,
+          speakerphone: true,
+          audioManagerMode: AudioManagerMode.modeInCommunication,
+          manageBluetooth: true,
+        ),
       );
 
       final stream = await _instance().startStream(config);

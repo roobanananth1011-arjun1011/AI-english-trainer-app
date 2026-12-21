@@ -7,7 +7,7 @@ import '../data/models/scenario.dart';
 import '../data/models/user_settings.dart';
 
 /// Events emitted by a real-time speech-to-speech session (`gemini_live` or
-/// offline interactive simulator).
+/// on-device `speech_to_text` + `flutter_tts`).
 sealed class VoiceSessionEvent {
   const VoiceSessionEvent();
 }
@@ -38,6 +38,16 @@ final class VoiceFeedbackCardEvent extends VoiceSessionEvent {
   final BetterWayFeedback feedback;
 }
 
+final class VoiceAudioLevelEvent extends VoiceSessionEvent {
+  const VoiceAudioLevelEvent(this.level);
+  final double level;
+}
+
+final class VoiceKavyaSpeakingStateEvent extends VoiceSessionEvent {
+  const VoiceKavyaSpeakingStateEvent({required this.isSpeaking});
+  final bool isSpeaking;
+}
+
 final class VoiceServerInterruptedEvent extends VoiceSessionEvent {
   const VoiceServerInterruptedEvent();
 }
@@ -57,10 +67,15 @@ final class VoiceSessionClosedEvent extends VoiceSessionEvent {
 }
 
 /// Shared contract implemented by `GeminiLiveVoiceService` and
-/// `MockVoiceSessionService`.
+/// `MockVoiceSessionService` (which powers real on-device STT + TTS calls).
 abstract class VoiceSessionService {
   Stream<VoiceSessionEvent> get events;
   bool get isLiveGemini;
+
+  /// When `true`, this service owns microphone capture & speaker output
+  /// directly (e.g. `speech_to_text` + `flutter_tts`), so `VoiceCallBloc`
+  /// avoids opening a competing `record` stream at the same time.
+  bool get managesOwnMicAndSpeaker => false;
 
   Future<void> connect({
     required PracticeScenario scenario,
@@ -77,6 +92,15 @@ abstract class VoiceSessionService {
 
   /// Sends a text prompt or hint request over the active session.
   void sendUserText(String text);
+
+  /// Starts or resumes microphone listening (for on-device STT sessions).
+  void startListening() {}
+
+  /// Pauses microphone listening (for mute toggle on on-device STT sessions).
+  void stopListening() {}
+
+  /// Immediately stops active model speech output (barge-in interruption).
+  void interruptPlayback() {}
 
   /// Closes the session and releases resources.
   Future<void> disconnect();

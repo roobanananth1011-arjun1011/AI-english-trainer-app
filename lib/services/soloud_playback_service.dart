@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_soloud/flutter_soloud.dart';
 
 import '../core/config/app_config.dart';
+import '../core/utils/pcm_audio_utils.dart';
 
 /// Streams incoming 24 kHz mono signed 16-bit PCM audio chunks through
 /// `flutter_soloud` with instant buffer clearing for barge-in interruptions.
@@ -23,12 +24,12 @@ class SoLoudPlaybackService {
     }
     try {
       if (!SoLoud.instance.isInitialized) {
-        await SoLoud.instance.init(
-          sampleRate: AppConfig.outputSampleRateHz,
-          channels: Channels.mono,
-        );
+        // Use the device's native output sample rate/channels (e.g. 48 kHz
+        // stereo on Android AAudio/OpenSL) so playback stays loud and clear.
+        // SoLoud resamples incoming 24 kHz mono PCM chunks automatically.
+        await SoLoud.instance.init();
       }
-      _ensureBufferStream();
+      SoLoud.instance.setGlobalVolume(1.0);
       _initialized = true;
     } catch (error) {
       // Safe fallback in headless tests / unsupported simulators.
@@ -37,19 +38,20 @@ class SoLoudPlaybackService {
     }
   }
 
-  void _ensureBufferStream() {
+  Future<void> _ensureBufferStream() async {
     if (_streamSource != null) {
       return;
     }
-    _streamSource = SoLoud.instance.setBufferStream(
+    final source = SoLoud.instance.setBufferStream(
       sampleRate: AppConfig.outputSampleRateHz,
       channels: Channels.mono,
       format: BufferType.s16le,
       bufferingType: BufferingType.released,
       bufferingTimeNeeds: 0.08,
-      maxBufferSizeBytes: 1024 * 1024 * 16,
+      maxBufferSizeDuration: const Duration(seconds: 60),
     );
-    _streamHandle = null;
+    _streamSource = source;
+    _streamHandle = await SoLoud.instance.play(source, volume: 1.0);
   }
 
   /// Feeds raw 24 kHz mono s16le PCM bytes into the low-latency playback ring.
@@ -62,15 +64,17 @@ class SoLoudPlaybackService {
       return;
     }
     try {
-      _ensureBufferStream();
+      await _ensureBufferStream();
       final source = _streamSource!;
       SoLoud.instance.addAudioDataStream(source, pcmChunk);
       if (_streamHandle == null ||
           !SoLoud.instance.getIsValidVoiceHandle(_streamHandle!)) {
-        _streamHandle = await SoLoud.instance.play(source);
+        _streamHandle = await SoLoud.instance.play(source, volume: 1.0);
       }
     } catch (error) {
       debugPrint('SoLoud feed chunk error: $error');
+      // Recover cleanly with a fresh stream on overflow/ended buffer.
+      await clearAndStopImmediate();
     }
   }
 
@@ -88,15 +92,18 @@ class SoLoudPlaybackService {
         _streamHandle = null;
       }
       if (_streamSource != null) {
-        SoLoud.instance.resetBufferStream(_streamSource!);
+        await SoLoud.instance.disposeSource(_streamSource!);
+        _streamSource = null;
       }
     } catch (error) {
       debugPrint('SoLoud barge-in clear error: $error');
     }
   }
 
-  /// Replays a saved PCM clip (used by Kavya's inline replay button and
-  /// Screen 03 "Replay" mistake action).
+  /// Replays a saved 24 kHz mono s16le PCM clip.
+  ///
+  /// Uses `maxBufferSizeDuration` (with generous headroom) because SoLoud
+  /// converts s16le samples internally to float32 (`4` bytes/sample).
   Future<void> playBufferedClip(Uint8List pcmBytes) async {
     if (pcmBytes.isEmpty) {
       return;
@@ -107,18 +114,22 @@ class SoLoudPlaybackService {
     }
     try {
       await stopReplay();
+      final clipDuration = PcmAudioUtils.estimateDuration(
+        pcmBytes.length,
+        sampleRateHz: AppConfig.outputSampleRateHz,
+      );
       final source = SoLoud.instance.setBufferStream(
         sampleRate: AppConfig.outputSampleRateHz,
         channels: Channels.mono,
         format: BufferType.s16le,
         bufferingType: BufferingType.preserved,
         bufferingTimeNeeds: 0.0,
-        maxBufferSizeBytes: pcmBytes.length + 4096,
+        maxBufferSizeDuration: clipDuration + const Duration(seconds: 4),
       );
       SoLoud.instance.addAudioDataStream(source, pcmBytes);
       SoLoud.instance.setDataIsEnded(source);
       _replaySource = source;
-      _replayHandle = await SoLoud.instance.play(source);
+      _replayHandle = await SoLoud.instance.play(source, volume: 1.0);
     } catch (error) {
       debugPrint('SoLoud replay error: $error');
     }
@@ -144,11 +155,5 @@ class SoLoudPlaybackService {
   Future<void> dispose() async {
     await clearAndStopImmediate();
     await stopReplay();
-    if (isReady && _streamSource != null) {
-      try {
-        await SoLoud.instance.disposeSource(_streamSource!);
-      } catch (_) {}
-      _streamSource = null;
-    }
   }
 }

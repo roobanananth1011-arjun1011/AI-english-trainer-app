@@ -8,6 +8,8 @@
 	<string>Kavya AI Partner</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Kavya needs microphone access for real-time English speaking practice calls.</string>
+	<key>NSSpeechRecognitionUsageDescription</key>
+	<string>Kavya uses speech recognition to transcribe your voice during on-device practice calls.</string>
 	<key>CFBundleExecutable</key>
 	<string>$(EXECUTABLE_NAME)</string>
 	<key>CFBundleIdentifier</key>
