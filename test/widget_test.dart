@@ -397,6 +397,18 @@ void main() {
   test('EnglishCurriculum has all 12 tenses and ResumeAnalyzer generates Self Intro first + scores answers', () {
     expect(EnglishCurriculum.tenses, hasLength(12));
     expect(EnglishCurriculum.allTopics.length, greaterThanOrEqualTo(28));
+    // Every single tense must include 4 sentence forms (+, -, ?, ?-), Tamil
+    // verb-ending clue, and 3 MCQ quiz questions (36 total).
+    var totalQuiz = 0;
+    for (final tense in EnglishCurriculum.tenses) {
+      final details = tense.tenseDetails;
+      expect(details, isNotNull, reason: 'Missing details for ${tense.id}');
+      expect(details!.forms, hasLength(4));
+      expect(details.tamilEndingClue, isNotEmpty);
+      expect(details.quiz, hasLength(3));
+      totalQuiz += details.quiz.length;
+    }
+    expect(totalQuiz, 36);
 
     const sampleResume = '''
 Rahul Kumar

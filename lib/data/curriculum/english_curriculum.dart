@@ -1,11 +1,35 @@
 import '../models/lesson_topic.dart';
+import 'tenses_mastery_data.dart';
 
 /// Complete Basic → Advanced English curriculum including all 12 Tenses,
 /// grammar foundations, intermediate structures, and advanced communication.
 class EnglishCurriculum {
   const EnglishCurriculum._();
 
-  static const List<LessonTopic> allTopics = <LessonTopic>[
+  static List<LessonTopic> get allTopics => _rawTopics
+      .map(
+        (topic) => topic.isTense
+            ? LessonTopic(
+                id: topic.id,
+                title: topic.title,
+                category: topic.category,
+                level: topic.level,
+                formula: topic.formula,
+                summary: topic.summary,
+                tamilExplanation: topic.tamilExplanation,
+                signalWords: topic.signalWords,
+                commonMistake: topic.commonMistake,
+                correctVersion: topic.correctVersion,
+                examples: topic.examples,
+                practicePrompt: topic.practicePrompt,
+                isTense: true,
+                tenseDetails: TensesMasteryData.forTenseId(topic.id),
+              )
+            : topic,
+      )
+      .toList(growable: false);
+
+  static const List<LessonTopic> _rawTopics = <LessonTopic>[
     // ===================== ALL 12 TENSES =====================
     LessonTopic(
       id: 'tense_simple_present',
