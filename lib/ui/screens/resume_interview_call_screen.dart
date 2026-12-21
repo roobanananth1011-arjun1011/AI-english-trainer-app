@@ -57,6 +57,9 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
   final List<ConversationEntry> _entries = <ConversationEntry>[];
 
   int _currentQuestionIndex = 0;
+  int _activePromptToken = 0;
+  bool _isAdvancing = false;
+  final Set<String> _askedKeysThisSession = <String>{};
   bool _tamilMode = true;
   bool _sttReady = false;
   bool _isSpeaking = false;
@@ -176,12 +179,39 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
 
   Future<void> _askQuestion(int index) async {
     if (_finishing || !mounted) return;
+    if (index < 0 || index >= widget.resume.questions.length) {
+      await _finishAndScore();
+      return;
+    }
+
     final q = widget.resume.questions[index];
+    final qKey = ResumeAnalyzerService.questionKey(q);
+    // Guarantee zero duplicate questions asked inside one session.
+    if (!_askedKeysThisSession.add(qKey)) {
+      if (index + 1 < widget.resume.questions.length) {
+        await _askQuestion(index + 1);
+      } else {
+        await _finishAndScore();
+      }
+      return;
+    }
+
+    final token = ++_activePromptToken;
+    _restartTimer?.cancel();
+    await _tts.stop();
+    if (_speech.isListening) {
+      try {
+        await _speech.stop();
+      } catch (_) {}
+    }
+
+    if (!mounted || _finishing || token != _activePromptToken) return;
     setState(() {
       _currentQuestionIndex = index;
       _isSpeaking = true;
       _isListening = false;
       _showHint = false;
+      _livePartial = '';
       _audioLevel = 0.56;
       _entries.add(
         ConversationEntry(
@@ -194,7 +224,7 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
     });
     _scrollToBottom();
     await _tts.speak(q.question);
-    if (!mounted || _finishing) return;
+    if (!mounted || _finishing || token != _activePromptToken) return;
     setState(() {
       _isSpeaking = false;
       _audioLevel = 0.14;
@@ -204,7 +234,9 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
 
   Future<void> _submitAnswer(String answer) async {
     final cleaned = answer.trim();
-    if (cleaned.isEmpty || _finishing) return;
+    if (cleaned.isEmpty || _finishing || _isAdvancing) return;
+    _isAdvancing = true;
+    final token = ++_activePromptToken;
     _restartTimer?.cancel();
     if (_speech.isListening) {
       await _speech.stop();
@@ -276,9 +308,14 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
       await _tts.speak(
         transitions[_currentQuestionIndex % transitions.length],
       );
-      if (!mounted || _finishing) return;
+      if (!mounted || _finishing || token != _activePromptToken) {
+        _isAdvancing = false;
+        return;
+      }
+      _isAdvancing = false;
       await _askQuestion(_currentQuestionIndex + 1);
     } else {
+      _isAdvancing = false;
       await _finishAndScore();
     }
   }

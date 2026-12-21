@@ -449,6 +449,30 @@ B.E. Computer Science
     }
     expect(seenNonIntro.length, 145);
 
+    // Also test a minimal 1-skill resume has 0 duplicates inside one 30-Q session!
+    final minimalResume = ResumeAnalyzerService.analyze(
+      rawText: 'Arjun\nJava developer fresher\nSkills: Java',
+      fileName: 'minimal.txt',
+      fallbackName: 'Arjun',
+      randomSeed: 7,
+    );
+    expect(minimalResume.questionBank.length, 150);
+    expect(
+      minimalResume.questionBank
+          .map(ResumeAnalyzerService.questionKey)
+          .toSet()
+          .length,
+      150,
+    );
+    expect(minimalResume.questions.length, 30);
+    expect(
+      minimalResume.questions
+          .map(ResumeAnalyzerService.questionKey)
+          .toSet()
+          .length,
+      30,
+    );
+
     final report = ResumeAnalyzerService.evaluateInterview(
       resume: parsed,
       userAnswersByQuestion: const <String>[

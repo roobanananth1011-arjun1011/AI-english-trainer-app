@@ -185,13 +185,20 @@ class ResumeAnalyzerService {
   }) {
     final rng = math.Random(seed);
     final selfIntro = fullBank.first;
-    final candidates = fullBank.skip(1).toList();
+    final selfIntroKey = questionKey(selfIntro);
 
+    // Strictly deduplicate the entire bank inside a session so the same
+    // question can NEVER appear twice in one 30-question interview.
+    final seenInSession = <String>{selfIntroKey};
     final fresh = <ResumeInterviewQuestion>[];
     final usedBefore = <ResumeInterviewQuestion>[];
 
-    for (final q in candidates) {
-      if (excludedKeys.contains(questionKey(q))) {
+    for (final q in fullBank.skip(1)) {
+      final key = questionKey(q);
+      if (!seenInSession.add(key)) {
+        continue;
+      }
+      if (excludedKeys.contains(key)) {
         usedBefore.add(q);
       } else {
         fresh.add(q);
@@ -202,11 +209,21 @@ class ResumeAnalyzerService {
     usedBefore.shuffle(rng);
 
     final neededOthers = questionsPerInterview - 1;
-    final picked = <ResumeInterviewQuestion>[
-      ...fresh.take(neededOthers),
-    ];
-    if (picked.length < neededOthers) {
-      picked.addAll(usedBefore.take(neededOthers - picked.length));
+    final pickedKeys = <String>{selfIntroKey};
+    final picked = <ResumeInterviewQuestion>[];
+
+    void addUnique(ResumeInterviewQuestion q) {
+      if (picked.length >= neededOthers) return;
+      if (pickedKeys.add(questionKey(q))) {
+        picked.add(q);
+      }
+    }
+
+    for (final q in fresh) {
+      addUnique(q);
+    }
+    for (final q in usedBefore) {
+      addUnique(q);
     }
 
     return <ResumeInterviewQuestion>[
