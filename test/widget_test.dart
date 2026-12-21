@@ -14,8 +14,10 @@ import 'package:ai_speaker_partner/data/models/user_settings.dart';
 import 'package:ai_speaker_partner/data/repositories/progress_repository.dart';
 import 'package:ai_speaker_partner/data/repositories/settings_repository.dart';
 import 'package:ai_speaker_partner/data/seed/seed_data.dart';
+import 'package:ai_speaker_partner/data/curriculum/english_curriculum.dart';
 import 'package:ai_speaker_partner/services/local_conversation_engine.dart';
 import 'package:ai_speaker_partner/services/mic_capture_service.dart';
+import 'package:ai_speaker_partner/services/resume_analyzer_service.dart';
 import 'package:ai_speaker_partner/services/soloud_playback_service.dart';
 import 'package:ai_speaker_partner/services/voice_session_service.dart';
 import 'package:ai_speaker_partner/ui/screens/live_voice_screen.dart';
@@ -201,6 +203,19 @@ void main() {
     expect(find.text('Office Calls'), findsOneWidget);
     expect(find.text('Everyday Chat'), findsOneWidget);
 
+    // Switch to Lessons tab (Basic → Advanced + 12 Tenses)
+    await tester.tap(find.text('Lessons'));
+    await tester.pumpAndSettle();
+    expect(find.text('English Lessons'), findsOneWidget);
+    expect(find.text('12 Tenses'), findsOneWidget);
+    expect(find.text('1. Simple Present Tense'), findsOneWidget);
+
+    // Switch to Resume tab (Resume AI Interview)
+    await tester.tap(find.text('Resume'));
+    await tester.pumpAndSettle();
+    expect(find.text('Resume AI Interview'), findsOneWidget);
+    expect(find.text('Upload Resume'), findsOneWidget);
+
     // Switch to Mistakes / Progress tab (Screen 03)
     await tester.tap(find.text('Mistakes'));
     await tester.pumpAndSettle();
@@ -377,5 +392,44 @@ void main() {
       tamilModeEnabled: true,
     );
     expect(tenseFix.feedback?.betterWay.toLowerCase(), contains("didn't go"));
+  });
+
+  test('EnglishCurriculum has all 12 tenses and ResumeAnalyzer generates Self Intro first + scores answers', () {
+    expect(EnglishCurriculum.tenses, hasLength(12));
+    expect(EnglishCurriculum.allTopics.length, greaterThanOrEqualTo(28));
+
+    const sampleResume = '''
+Rahul Kumar
+Flutter Developer with 3 years of experience
+Skills: Flutter, Dart, Firebase, REST API, SQL
+Projects:
+- Kavya AI English App: Built live voice practice in Flutter.
+Experience:
+- Mobile Engineer at TechLabs
+Education:
+B.E. Computer Science
+''';
+
+    final parsed = ResumeAnalyzerService.analyze(
+      rawText: sampleResume,
+      fileName: 'rahul.pdf',
+      fallbackName: 'Rahul',
+    );
+    expect(parsed.detectedRole, 'Flutter Developer');
+    expect(parsed.skills, contains('Flutter'));
+    expect(parsed.questions.length, 6);
+    expect(parsed.questions.first.category, 'Self Intro');
+
+    final report = ResumeAnalyzerService.evaluateInterview(
+      resume: parsed,
+      userAnswersByQuestion: const <String>[
+        'Hi I am Rahul and I am having 3 years experience building Flutter apps with Firebase.',
+        'I built a real-time Flutter calling app using WebSocket and clean state management.',
+      ],
+      tamilModeEnabled: true,
+    );
+    expect(report.overallScore, inInclusiveRange(40, 100));
+    expect(report.questionReviews, hasLength(2));
+    expect(report.allMistakes, isNotEmpty);
   });
 }

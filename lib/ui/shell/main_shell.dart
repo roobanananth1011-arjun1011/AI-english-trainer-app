@@ -2,8 +2,9 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 
-/// Four-tab bottom navigation shell matching Screen 01 mockup:
-/// `Home`, `Practice`, `Mistakes`, `Profile`.
+/// Five-tab bottom navigation shell:
+/// `Home`, `Lessons` (Basic→Advanced + 12 Tenses), `Resume` (Upload & AI Interview),
+/// `Mistakes` (Progress & Mistakes), `Profile`.
 class MainShell extends StatelessWidget {
   const MainShell({
     super.key,
@@ -35,7 +36,7 @@ class MainShell extends StatelessWidget {
             labelTextStyle: WidgetStateProperty.resolveWith((states) {
               final selected = states.contains(WidgetState.selected);
               return TextStyle(
-                fontSize: 11.5,
+                fontSize: 10.5,
                 fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
                 color: selected ? AppColors.primary : AppColors.textMuted,
               );
@@ -43,7 +44,7 @@ class MainShell extends StatelessWidget {
             iconTheme: WidgetStateProperty.resolveWith((states) {
               final selected = states.contains(WidgetState.selected);
               return IconThemeData(
-                size: 22,
+                size: 21,
                 color: selected ? AppColors.primary : AppColors.textMuted,
               );
             }),
@@ -60,9 +61,14 @@ class MainShell extends StatelessWidget {
                 label: 'Home',
               ),
               NavigationDestination(
-                icon: Icon(Icons.mic_none_rounded),
-                selectedIcon: Icon(Icons.mic_rounded),
-                label: 'Practice',
+                icon: Icon(Icons.menu_book_outlined),
+                selectedIcon: Icon(Icons.menu_book_rounded),
+                label: 'Lessons',
+              ),
+              NavigationDestination(
+                icon: Icon(Icons.description_outlined),
+                selectedIcon: Icon(Icons.description_rounded),
+                label: 'Resume',
               ),
               NavigationDestination(
                 icon: Icon(Icons.bar_chart_outlined),

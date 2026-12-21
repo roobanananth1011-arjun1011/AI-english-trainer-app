@@ -4,16 +4,22 @@ import 'core/config/app_config.dart';
 import 'core/theme/app_theme.dart';
 import 'data/models/mistake_record.dart';
 import 'data/models/progress_stats.dart';
+import 'data/models/resume_models.dart';
 import 'data/models/scenario.dart';
 import 'data/models/user_settings.dart';
+import 'data/repositories/curriculum_storage_repository.dart';
 import 'data/repositories/progress_repository.dart';
 import 'data/repositories/settings_repository.dart';
 import 'data/seed/seed_data.dart';
 import 'ui/screens/home_screen.dart';
+import 'ui/screens/interview_report_screen.dart';
+import 'ui/screens/lessons_screen.dart';
 import 'ui/screens/live_voice_screen.dart';
 import 'ui/screens/practice_library_screen.dart';
 import 'ui/screens/profile_screen.dart';
 import 'ui/screens/progress_screen.dart';
+import 'ui/screens/resume_interview_call_screen.dart';
+import 'ui/screens/resume_interview_screen.dart';
 import 'ui/shell/main_shell.dart';
 
 class KavyaApp extends StatefulWidget {
@@ -21,10 +27,12 @@ class KavyaApp extends StatefulWidget {
     super.key,
     required this.progressRepository,
     required this.settingsRepository,
+    this.curriculumStorage,
   });
 
   final ProgressRepository progressRepository;
   final SettingsRepository settingsRepository;
+  final CurriculumStorageRepository? curriculumStorage;
 
   @override
   State<KavyaApp> createState() => _KavyaAppState();
@@ -32,15 +40,20 @@ class KavyaApp extends StatefulWidget {
 
 class _KavyaAppState extends State<KavyaApp> {
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
+  late final CurriculumStorageRepository _curriculumStorage;
 
   int _tabIndex = 0;
   UserSettings _settings = const UserSettings();
   ProgressStats _stats = SeedData.initialStats();
   List<MistakeRecord> _mistakes = SeedData.initialMistakes();
+  Set<String> _completedLessonIds = <String>{};
+  List<ResumeInterviewReport> _pastReports = const <ResumeInterviewReport>[];
 
   @override
   void initState() {
     super.initState();
+    _curriculumStorage =
+        widget.curriculumStorage ?? CurriculumStorageRepository();
     _loadInitialData();
   }
 
@@ -50,6 +63,8 @@ class _KavyaAppState extends State<KavyaApp> {
       dailyGoalMinutes: settings.dailyGoalMinutes,
     );
     final mistakes = await widget.progressRepository.loadMistakes();
+    final completed = await _curriculumStorage.loadCompletedLessonIds();
+    final reports = await _curriculumStorage.loadInterviewReports();
     if (!mounted) {
       return;
     }
@@ -57,6 +72,8 @@ class _KavyaAppState extends State<KavyaApp> {
       _settings = settings;
       _stats = stats;
       _mistakes = mistakes;
+      _completedLessonIds = completed;
+      _pastReports = reports;
     });
   }
 
@@ -65,13 +82,23 @@ class _KavyaAppState extends State<KavyaApp> {
       dailyGoalMinutes: _settings.dailyGoalMinutes,
     );
     final mistakes = await widget.progressRepository.loadMistakes();
+    final reports = await _curriculumStorage.loadInterviewReports();
     if (!mounted) {
       return;
     }
     setState(() {
       _stats = stats;
       _mistakes = mistakes;
+      _pastReports = reports;
     });
+  }
+
+  Future<void> _toggleLessonCompleted(String lessonId) async {
+    final updated = await _curriculumStorage.toggleLessonCompleted(lessonId);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _completedLessonIds = updated);
   }
 
   Future<void> _updateSettings(UserSettings next) async {
@@ -105,7 +132,63 @@ class _KavyaAppState extends State<KavyaApp> {
           onCallFinished: _refreshProgress,
           onOpenMistakesTab: () {
             if (mounted) {
-              setState(() => _tabIndex = 2);
+              setState(() => _tabIndex = 3);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openPracticeLibrary() {
+    _navKey.currentState?.push(
+      MaterialPageRoute<void>(
+        builder: (routeContext) => Scaffold(
+          appBar: AppBar(
+            title: const Text(
+              'All Scenarios',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+          body: PracticeLibraryScreen(
+            onSelectScenario: (scenario) {
+              Navigator.of(routeContext).pop();
+              _openLiveCall(scenario);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openResumeInterviewCall(ParsedResume resume) {
+    _navKey.currentState?.push(
+      MaterialPageRoute<void>(
+        builder: (_) => ResumeInterviewCallScreen(
+          resume: resume,
+          settings: _settings,
+          progressRepository: widget.progressRepository,
+          curriculumStorage: _curriculumStorage,
+          onCompleted: _refreshProgress,
+          onOpenMistakesTab: () {
+            if (mounted) {
+              setState(() => _tabIndex = 3);
+            }
+          },
+        ),
+      ),
+    );
+  }
+
+  void _openReport(ResumeInterviewReport report) {
+    _navKey.currentState?.push(
+      MaterialPageRoute<void>(
+        builder: (_) => InterviewReportScreen(
+          report: report,
+          tamilModeEnabled: _settings.tamilModeEnabled,
+          onOpenMistakes: () {
+            if (mounted) {
+              setState(() => _tabIndex = 3);
             }
           },
         ),
@@ -130,10 +213,19 @@ class _KavyaAppState extends State<KavyaApp> {
             onTalkToKavya: () =>
                 _openLiveCall(SeedData.findScenario('hr_interview')),
             onSelectScenario: (scenario) => _openLiveCall(scenario),
-            onSeeAllScenarios: () => setState(() => _tabIndex = 1),
+            onSeeAllScenarios: _openPracticeLibrary,
           ),
-          PracticeLibraryScreen(
-            onSelectScenario: (scenario) => _openLiveCall(scenario),
+          LessonsScreen(
+            completedLessonIds: _completedLessonIds,
+            tamilModeEnabled: _settings.tamilModeEnabled,
+            onToggleCompleted: _toggleLessonCompleted,
+            onPracticeTopic: _openLiveCall,
+          ),
+          ResumeInterviewScreen(
+            userName: _settings.userName,
+            pastReports: _pastReports,
+            onStartInterview: _openResumeInterviewCall,
+            onOpenReport: _openReport,
           ),
           ProgressScreen(
             stats: _stats,
