@@ -3,11 +3,12 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/app_theme.dart';
 import '../../data/models/resume_models.dart';
+import '../../data/repositories/curriculum_storage_repository.dart';
 import '../../services/resume_analyzer_service.dart';
 
 /// Extra menu tab: Upload PDF/TXT or paste a resume, analyze skills/projects,
-/// preview tailored interview questions (Q1 ALWAYS Self Intro), start live
-/// voice interview, and inspect past overall score reports.
+/// preview 30 tailored interview questions (Q1 ALWAYS Self Intro, Q2–Q30 fresh
+/// each session), start live voice interview, and inspect past score reports.
 class ResumeInterviewScreen extends StatefulWidget {
   const ResumeInterviewScreen({
     super.key,
@@ -15,12 +16,14 @@ class ResumeInterviewScreen extends StatefulWidget {
     required this.pastReports,
     required this.onStartInterview,
     required this.onOpenReport,
+    this.curriculumStorage,
   });
 
   final String userName;
   final List<ResumeInterviewReport> pastReports;
   final ValueChanged<ParsedResume> onStartInterview;
   final ValueChanged<ResumeInterviewReport> onOpenReport;
+  final CurriculumStorageRepository? curriculumStorage;
 
   @override
   State<ResumeInterviewScreen> createState() => _ResumeInterviewScreenState();
@@ -81,10 +84,14 @@ B.E. Computer Science and Engineering, Anna University
         });
         return;
       }
+      final usedKeys =
+          await widget.curriculumStorage?.loadUsedResumeQuestionKeys() ??
+          const <String>{};
       final parsed = ResumeAnalyzerService.analyze(
         rawText: extracted,
         fileName: file.name,
         fallbackName: widget.userName,
+        excludedQuestionKeys: usedKeys,
       );
       setState(() {
         _parsedResume = parsed;
@@ -99,21 +106,50 @@ B.E. Computer Science and Engineering, Anna University
     }
   }
 
-  void _analyzePastedText(String text, {String fileName = 'Pasted_Resume.txt'}) {
+  Future<void> _analyzePastedText(
+    String text, {
+    String fileName = 'Pasted_Resume.txt',
+  }) async {
     if (text.trim().length < 20) {
       setState(() {
         _error = 'Please paste a bit more resume text (role, skills, or projects).';
       });
       return;
     }
+    final usedKeys =
+        await widget.curriculumStorage?.loadUsedResumeQuestionKeys() ??
+        const <String>{};
+    if (!mounted) return;
     setState(() {
       _error = null;
       _parsedResume = ResumeAnalyzerService.analyze(
         rawText: text,
         fileName: fileName,
         fallbackName: widget.userName,
+        excludedQuestionKeys: usedKeys,
       );
       _showPasteBox = false;
+    });
+  }
+
+  Future<void> _shuffleNewQuestionSet() async {
+    final existing = _parsedResume;
+    if (existing == null) return;
+    // Exclude both historic questions and the current 29 non-Self-Intro items.
+    final currentKeys = existing.questions
+        .skip(1)
+        .map(ResumeAnalyzerService.questionKey);
+    final usedKeys = <String>{
+      ...(await widget.curriculumStorage?.loadUsedResumeQuestionKeys() ??
+          const <String>{}),
+      ...currentKeys,
+    };
+    if (!mounted) return;
+    setState(() {
+      _parsedResume = ResumeAnalyzerService.regenerateQuestions(
+        existing,
+        excludedQuestionKeys: usedKeys,
+      );
     });
   }
 
@@ -357,9 +393,28 @@ B.E. Computer Science and Engineering, Anna University
                 ),
               ),
               const SizedBox(height: 16),
-              Text(
-                'Planned Interview Questions',
-                style: Theme.of(context).textTheme.titleMedium,
+              Row(
+                children: <Widget>[
+                  Expanded(
+                    child: Text(
+                      '30 Questions (Q1 Self Intro + 29 Fresh)',
+                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                        fontSize: 15,
+                      ),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: _shuffleNewQuestionSet,
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.primary,
+                    ),
+                    icon: const Icon(Icons.shuffle_rounded, size: 17),
+                    label: const Text(
+                      'New Set',
+                      style: TextStyle(fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: 8),
               ...resume.questions.map(

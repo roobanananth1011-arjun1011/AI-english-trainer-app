@@ -224,6 +224,7 @@ class _KavyaAppState extends State<KavyaApp> {
           ResumeInterviewScreen(
             userName: _settings.userName,
             pastReports: _pastReports,
+            curriculumStorage: _curriculumStorage,
             onStartInterview: _openResumeInterviewCall,
             onOpenReport: _openReport,
           ),

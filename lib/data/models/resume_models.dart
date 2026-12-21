@@ -132,6 +132,56 @@ class InterviewQuestionReview extends Equatable {
   ];
 }
 
+/// A ready-to-speak upgraded line suggested at the end of an interview to
+/// replace a mistake or strengthen a short/weak answer.
+class ImproveLineSuggestion extends Equatable {
+  const ImproveLineSuggestion({
+    required this.questionLabel,
+    required this.originalLine,
+    required this.improvedLine,
+    required this.reason,
+    required this.tamilTip,
+    required this.isGrammarFix,
+  });
+
+  final String questionLabel;
+  final String originalLine;
+  final String improvedLine;
+  final String reason;
+  final String tamilTip;
+  final bool isGrammarFix;
+
+  Map<String, dynamic> toJson() => <String, dynamic>{
+    'questionLabel': questionLabel,
+    'originalLine': originalLine,
+    'improvedLine': improvedLine,
+    'reason': reason,
+    'tamilTip': tamilTip,
+    'isGrammarFix': isGrammarFix,
+  };
+
+  factory ImproveLineSuggestion.fromJson(Map<String, dynamic> json) {
+    return ImproveLineSuggestion(
+      questionLabel: (json['questionLabel'] as String?) ?? '',
+      originalLine: (json['originalLine'] as String?) ?? '',
+      improvedLine: (json['improvedLine'] as String?) ?? '',
+      reason: (json['reason'] as String?) ?? '',
+      tamilTip: (json['tamilTip'] as String?) ?? '',
+      isGrammarFix: (json['isGrammarFix'] as bool?) ?? false,
+    );
+  }
+
+  @override
+  List<Object?> get props => <Object?>[
+    questionLabel,
+    originalLine,
+    improvedLine,
+    reason,
+    tamilTip,
+    isGrammarFix,
+  ];
+}
+
 /// Complete post-interview score report calculated when a resume interview ends.
 class ResumeInterviewReport extends Equatable {
   const ResumeInterviewReport({
@@ -149,6 +199,7 @@ class ResumeInterviewReport extends Equatable {
     required this.improvements,
     required this.questionReviews,
     required this.allMistakes,
+    this.improveLines = const <ImproveLineSuggestion>[],
     required this.completedAt,
   });
 
@@ -166,6 +217,7 @@ class ResumeInterviewReport extends Equatable {
   final List<String> improvements;
   final List<InterviewQuestionReview> questionReviews;
   final List<MistakeRecord> allMistakes;
+  final List<ImproveLineSuggestion> improveLines;
   final DateTime completedAt;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -183,6 +235,7 @@ class ResumeInterviewReport extends Equatable {
     'improvements': improvements,
     'questionReviews': questionReviews.map((q) => q.toJson()).toList(),
     'allMistakes': allMistakes.map((m) => m.toJson()).toList(),
+    'improveLines': improveLines.map((l) => l.toJson()).toList(),
     'completedAt': completedAt.toIso8601String(),
   };
 
@@ -217,6 +270,14 @@ class ResumeInterviewReport extends Equatable {
           ((json['allMistakes'] as List<dynamic>?) ?? const <dynamic>[])
               .map((item) => MistakeRecord.fromJson(item as Map<String, dynamic>))
               .toList(),
+      improveLines:
+          ((json['improveLines'] as List<dynamic>?) ?? const <dynamic>[])
+              .map(
+                (item) => ImproveLineSuggestion.fromJson(
+                  item as Map<String, dynamic>,
+                ),
+              )
+              .toList(),
       completedAt:
           DateTime.tryParse((json['completedAt'] as String?) ?? '') ??
           DateTime.now(),
@@ -231,6 +292,7 @@ class ResumeInterviewReport extends Equatable {
     overallScore,
     questionReviews,
     allMistakes,
+    improveLines,
     completedAt,
   ];
 }

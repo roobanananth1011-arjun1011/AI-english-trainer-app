@@ -189,6 +189,135 @@ class _InterviewReportScreenState extends State<InterviewReportScreen> {
               background: AppColors.amberSoft,
               icon: Icons.trending_up_rounded,
             ),
+            if (report.improveLines.isNotEmpty) ...<Widget>[
+              const SizedBox(height: 18),
+              Row(
+                children: <Widget>[
+                  const Icon(
+                    Icons.auto_fix_high_rounded,
+                    color: AppColors.emerald,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      'Suggested Improve Lines (${report.improveLines.length})',
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 3),
+              Text(
+                'Tap any line to listen and practice a stronger, mistake-free answer.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 10),
+              ...report.improveLines.map(
+                (item) => Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      color: AppColors.emeraldSoft,
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: AppColors.emeraldBorder),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Row(
+                          children: <Widget>[
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Colors.white.withValues(alpha: 0.85),
+                                borderRadius: BorderRadius.circular(999),
+                              ),
+                              child: Text(
+                                item.isGrammarFix
+                                    ? '${item.questionLabel} • Fix'
+                                    : '${item.questionLabel} • Upgrade',
+                                style: const TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: AppColors.emerald,
+                                ),
+                              ),
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              onPressed: () => _tts.speak(item.improvedLine),
+                              tooltip: 'Listen',
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(
+                                Icons.volume_up_rounded,
+                                size: 20,
+                                color: AppColors.emerald,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'You said: "${item.originalLine}"',
+                          style: TextStyle(
+                            fontSize: 12.2,
+                            color: item.isGrammarFix
+                                ? AppColors.coralDark
+                                : AppColors.textSecondary,
+                            decoration: item.isGrammarFix
+                                ? TextDecoration.lineThrough
+                                : TextDecoration.none,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Say This Instead:',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: AppColors.emerald,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          item.improvedLine,
+                          style: const TextStyle(
+                            fontSize: 13.8,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF064E3B),
+                          ),
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          item.reason,
+                          style: const TextStyle(
+                            fontSize: 11.8,
+                            color: Color(0xFF047857),
+                          ),
+                        ),
+                        if (widget.tamilModeEnabled &&
+                            item.tamilTip.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 3),
+                          Text(
+                            item.tamilTip,
+                            style: const TextStyle(
+                              fontSize: 11.8,
+                              color: Color(0xFF065F46),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
             if (report.allMistakes.isNotEmpty) ...<Widget>[
               const SizedBox(height: 18),
               Text(

@@ -265,7 +265,17 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
 
     // Advance smoothly to next question or finish & show Overall Score report.
     if (_currentQuestionIndex < widget.resume.questions.length - 1) {
-      await _tts.speak('Got it, thank you! Let us move to the next question.');
+      const transitions = <String>[
+        'Got it! Moving on to the next question.',
+        'Nice answer, thank you! Here is your next question.',
+        'Makes sense! Let us continue to the next one.',
+        'Thank you for sharing! Next question coming up.',
+        'Great, noted! Let us try another angle.',
+        'Good point! On to our next question.',
+      ];
+      await _tts.speak(
+        transitions[_currentQuestionIndex % transitions.length],
+      );
       if (!mounted || _finishing) return;
       await _askQuestion(_currentQuestionIndex + 1);
     } else {
@@ -288,6 +298,12 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
       tamilModeEnabled: _tamilMode,
     );
 
+    // Remember the non-Self-Intro questions used so the next interview
+    // generates a fresh, different set of Q2–Q30 questions!
+    final askedNonIntroKeys = widget.resume.questions
+        .skip(1)
+        .map(ResumeAnalyzerService.questionKey);
+    await widget.curriculumStorage.markResumeQuestionsUsed(askedNonIntroKeys);
     await widget.curriculumStorage.saveInterviewReport(report);
     await widget.progressRepository.recordSession(
       CallSessionSummary(
