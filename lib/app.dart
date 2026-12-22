@@ -161,7 +161,11 @@ class _KavyaAppState extends State<KavyaApp> {
     );
   }
 
-  void _openResumeInterviewCall(ParsedResume resume) {
+  void _openResumeInterviewCall(
+    ParsedResume resume, {
+    InterviewSessionMode sessionMode = InterviewSessionMode.practice30,
+    bool enableVideoCamera = false,
+  }) {
     _navKey.currentState?.push(
       MaterialPageRoute<void>(
         builder: (_) => ResumeInterviewCallScreen(
@@ -169,6 +173,8 @@ class _KavyaAppState extends State<KavyaApp> {
           settings: _settings,
           progressRepository: widget.progressRepository,
           curriculumStorage: _curriculumStorage,
+          sessionMode: sessionMode,
+          enableVideoCamera: enableVideoCamera,
           onCompleted: _refreshProgress,
           onOpenMistakesTab: () {
             if (mounted) {
@@ -226,6 +232,14 @@ class _KavyaAppState extends State<KavyaApp> {
             pastReports: _pastReports,
             curriculumStorage: _curriculumStorage,
             onStartInterview: _openResumeInterviewCall,
+            onStartInterviewWithMode: (resume, mode) =>
+                _openResumeInterviewCall(resume, sessionMode: mode),
+            onStartInterviewConfigured: (resume, mode, enableVideo) =>
+                _openResumeInterviewCall(
+                  resume,
+                  sessionMode: mode,
+                  enableVideoCamera: enableVideo,
+                ),
             onOpenReport: _openReport,
           ),
           ProgressScreen(

@@ -6,6 +6,8 @@
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>
 	<string>Kavya AI Partner</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Kavya uses the front camera for your live self-preview during Video Mock Interviews.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Kavya needs microphone access for real-time English speaking practice calls.</string>
 	<key>NSSpeechRecognitionUsageDescription</key>

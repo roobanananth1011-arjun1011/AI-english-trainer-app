@@ -124,6 +124,61 @@ class _InterviewReportScreenState extends State<InterviewReportScreen> {
                     ),
                   ),
                   const SizedBox(height: 8),
+                  if (report.hireDecision.isNotEmpty) ...<Widget>[
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      alignment: WrapAlignment.center,
+                      children: <Widget>[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 11,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: switch (report.hireDecision) {
+                              'Strong Hire' => AppColors.emerald,
+                              'Hire' => AppColors.accentBlue,
+                              'Leaning Hire' => AppColors.amberDark,
+                              _ => AppColors.coralDark,
+                            },
+                            borderRadius: BorderRadius.circular(999),
+                          ),
+                          child: Text(
+                            'Panel Verdict: ${report.hireDecision}',
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        if (report.sessionMode ==
+                            InterviewSessionMode.mockInterview)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primarySoft,
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              report.durationSeconds > 0
+                                  ? 'Mock • ${(report.durationSeconds ~/ 60)}m ${report.durationSeconds % 60}s'
+                                  : 'Mock Interview',
+                              style: const TextStyle(
+                                fontSize: 11.2,
+                                fontWeight: FontWeight.w800,
+                                color: AppColors.primary,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Text(
                     report.summaryVerdict,
                     textAlign: TextAlign.center,
@@ -404,11 +459,15 @@ class _InterviewReportScreenState extends State<InterviewReportScreen> {
                           children: <Widget>[
                             Expanded(
                               child: Text(
-                                'Q${review.questionIndex + 1} • ${review.category}',
-                                style: const TextStyle(
+                                review.isFollowUp
+                                    ? 'Q${review.questionIndex + 1} • Follow-Up Probe'
+                                    : 'Q${review.questionIndex + 1} • ${review.category}',
+                                style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w800,
-                                  color: AppColors.primary,
+                                  color: review.isFollowUp
+                                      ? AppColors.amberDark
+                                      : AppColors.primary,
                                 ),
                               ),
                             ),

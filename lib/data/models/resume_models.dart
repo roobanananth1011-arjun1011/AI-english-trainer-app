@@ -2,6 +2,45 @@ import 'package:equatable/equatable.dart';
 
 import 'mistake_record.dart';
 
+/// Interview run style chosen before launching the live voice screen.
+enum InterviewSessionMode {
+  mockInterview('Mock Interview', '8 Qs • Timed + Follow-Up Probes'),
+  practice30('Practice 30 Qs', '30-question balanced drill');
+
+  const InterviewSessionMode(this.label, this.subtitle);
+  final String label;
+  final String subtitle;
+}
+
+/// Target interview depth tier auto-detected from resume years/title and
+/// switchable manually inside the UI (`Basic` → `Mid` → `Senior 6+y` → `All`).
+enum ResumeSeniority {
+  basic('Basic (0–2y)'),
+  mid('Mid (2–5y)'),
+  senior('Senior (6+y)'),
+  all('All (Basic→Adv)');
+
+  const ResumeSeniority(this.label);
+  final String label;
+}
+
+/// High-level interview question bucket so every uploaded resume generates
+/// balanced questions across fundamentals, architecture, APIs/DB, functional
+/// workflows, coding/debugging, real-time scenarios, projects, and HR.
+enum ResumeQuestionType {
+  introBehavioral('Intro & HR'),
+  fundamentals('Fundamentals'),
+  architecture('Architecture'),
+  apisAndData('APIs & DB'),
+  functional('Functional'),
+  coding('Coding'),
+  realTimeScenario('Real-Time'),
+  projectDeepDive('Project');
+
+  const ResumeQuestionType(this.label);
+  final String label;
+}
+
 /// Structured information extracted from an uploaded PDF/TXT or pasted resume.
 class ParsedResume extends Equatable {
   const ParsedResume({
@@ -16,6 +55,11 @@ class ParsedResume extends Equatable {
     required this.education,
     required this.questions,
     this.questionBank = const <ResumeInterviewQuestion>[],
+    this.detectedDomains = const <String>[],
+    this.resumeClaims = const <String>[],
+    this.detectedYears = 0,
+    this.seniority = ResumeSeniority.mid,
+    this.activeFocusType,
     required this.analyzedAt,
   });
 
@@ -34,7 +78,32 @@ class ParsedResume extends Equatable {
 
   /// The full 150-question resume-tailored bank generated for this resume.
   final List<ResumeInterviewQuestion> questionBank;
+
+  /// Workflow/industry domains detected from the resume (e.g. SAP / Warehouse).
+  final List<String> detectedDomains;
+
+  /// Specific claims/metrics detected on the resume (e.g. 10,000+ downloads).
+  final List<String> resumeClaims;
+
+  /// Numeric years of experience extracted from the resume (`0` if unspecified).
+  final double detectedYears;
+
+  /// Interview depth tier (auto-detected from years/title or user-selected).
+  final ResumeSeniority seniority;
+
+  /// Optional focus filter used when shuffling the active 30-question session.
+  final ResumeQuestionType? activeFocusType;
   final DateTime analyzedAt;
+
+  /// Count of questions per [ResumeQuestionType] inside the full bank.
+  Map<ResumeQuestionType, int> get bankCountsByType {
+    final source = questionBank.isNotEmpty ? questionBank : questions;
+    final counts = <ResumeQuestionType, int>{};
+    for (final q in source) {
+      counts[q.type] = (counts[q.type] ?? 0) + 1;
+    }
+    return counts;
+  }
 
   @override
   List<Object?> get props => <Object?>[
@@ -47,6 +116,11 @@ class ParsedResume extends Equatable {
     education,
     questions,
     questionBank,
+    detectedDomains,
+    resumeClaims,
+    detectedYears,
+    seniority,
+    activeFocusType,
   ];
 }
 
@@ -61,6 +135,11 @@ class ResumeInterviewQuestion extends Equatable {
     required this.tip,
     required this.tamilTip,
     required this.modelAnswerHint,
+    this.type = ResumeQuestionType.introBehavioral,
+    this.codeSnippet = '',
+    this.difficulty = 'Mid',
+    this.followUpQuestion = '',
+    this.isResumeGrounded = false,
   });
 
   final int index;
@@ -70,9 +149,29 @@ class ResumeInterviewQuestion extends Equatable {
   final String tip;
   final String tamilTip;
   final String modelAnswerHint;
+  final ResumeQuestionType type;
+  final String codeSnippet;
+  final String difficulty;
+
+  /// Sharp second question an interviewer asks right after the main answer.
+  final String followUpQuestion;
+
+  /// True when the prompt explicitly references a project, claim, skill pair,
+  /// or experience highlight extracted from the uploaded resume PDF.
+  final bool isResumeGrounded;
 
   @override
-  List<Object?> get props => <Object?>[index, category, question, focusKeyword];
+  List<Object?> get props => <Object?>[
+    index,
+    category,
+    question,
+    focusKeyword,
+    type,
+    codeSnippet,
+    difficulty,
+    followUpQuestion,
+    isResumeGrounded,
+  ];
 }
 
 /// Per-question evaluation inside the completed resume interview report.
@@ -87,6 +186,7 @@ class InterviewQuestionReview extends Equatable {
     required this.betterWay,
     required this.tamilTip,
     required this.mistakes,
+    this.isFollowUp = false,
   });
 
   final int questionIndex;
@@ -98,6 +198,7 @@ class InterviewQuestionReview extends Equatable {
   final String betterWay;
   final String tamilTip;
   final List<MistakeRecord> mistakes;
+  final bool isFollowUp;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'questionIndex': questionIndex,
@@ -108,6 +209,7 @@ class InterviewQuestionReview extends Equatable {
     'feedback': feedback,
     'betterWay': betterWay,
     'tamilTip': tamilTip,
+    'isFollowUp': isFollowUp,
     'mistakes': mistakes.map((m) => m.toJson()).toList(),
   };
 
@@ -121,6 +223,7 @@ class InterviewQuestionReview extends Equatable {
       feedback: (json['feedback'] as String?) ?? '',
       betterWay: (json['betterWay'] as String?) ?? '',
       tamilTip: (json['tamilTip'] as String?) ?? '',
+      isFollowUp: (json['isFollowUp'] as bool?) ?? false,
       mistakes: ((json['mistakes'] as List<dynamic>?) ?? const <dynamic>[])
           .map((item) => MistakeRecord.fromJson(item as Map<String, dynamic>))
           .toList(),
@@ -207,6 +310,9 @@ class ResumeInterviewReport extends Equatable {
     required this.questionReviews,
     required this.allMistakes,
     this.improveLines = const <ImproveLineSuggestion>[],
+    this.sessionMode = InterviewSessionMode.practice30,
+    this.hireDecision = '',
+    this.durationSeconds = 0,
     required this.completedAt,
   });
 
@@ -225,6 +331,9 @@ class ResumeInterviewReport extends Equatable {
   final List<InterviewQuestionReview> questionReviews;
   final List<MistakeRecord> allMistakes;
   final List<ImproveLineSuggestion> improveLines;
+  final InterviewSessionMode sessionMode;
+  final String hireDecision;
+  final int durationSeconds;
   final DateTime completedAt;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -243,10 +352,18 @@ class ResumeInterviewReport extends Equatable {
     'questionReviews': questionReviews.map((q) => q.toJson()).toList(),
     'allMistakes': allMistakes.map((m) => m.toJson()).toList(),
     'improveLines': improveLines.map((l) => l.toJson()).toList(),
+    'sessionMode': sessionMode.name,
+    'hireDecision': hireDecision,
+    'durationSeconds': durationSeconds,
     'completedAt': completedAt.toIso8601String(),
   };
 
   factory ResumeInterviewReport.fromJson(Map<String, dynamic> json) {
+    final modeName = (json['sessionMode'] as String?) ?? '';
+    final parsedMode = InterviewSessionMode.values.firstWhere(
+      (m) => m.name == modeName,
+      orElse: () => InterviewSessionMode.practice30,
+    );
     return ResumeInterviewReport(
       reportId: (json['reportId'] as String?) ?? '',
       resumeFileName: (json['resumeFileName'] as String?) ?? 'Resume',
@@ -285,6 +402,9 @@ class ResumeInterviewReport extends Equatable {
                 ),
               )
               .toList(),
+      sessionMode: parsedMode,
+      hireDecision: (json['hireDecision'] as String?) ?? '',
+      durationSeconds: (json['durationSeconds'] as num?)?.toInt() ?? 0,
       completedAt:
           DateTime.tryParse((json['completedAt'] as String?) ?? '') ??
           DateTime.now(),
@@ -300,6 +420,9 @@ class ResumeInterviewReport extends Equatable {
     questionReviews,
     allMistakes,
     improveLines,
+    sessionMode,
+    hireDecision,
+    durationSeconds,
     completedAt,
   ];
 }

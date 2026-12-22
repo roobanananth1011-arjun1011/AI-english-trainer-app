@@ -17,12 +17,16 @@ import '../../services/resume_analyzer_service.dart';
 import '../../services/tts_helper.dart';
 import '../widgets/conversation_bubbles.dart';
 import '../widgets/kavya_waveform_avatar.dart';
+import '../widgets/video_mock_stage.dart';
 import 'interview_report_screen.dart';
 
-/// Dedicated full-screen voice Resume Interview call screen.
-/// ALWAYS asks Self-Introduction as Question 1, progresses through all
-/// resume-based questions, scores the overall interview on completion, logs
-/// mistakes to My Mistakes, and navigates directly to [InterviewReportScreen].
+/// Dedicated full-screen voice Resume Interview / **Mock Interview** screen.
+/// Supports two modes:
+/// - **Mock Interview** (`InterviewSessionMode.mockInterview`): Timed 8-question
+///   panel round with live turn scores, realistic interviewer reactions,
+///   automatic **Follow-Up Probes**, and a **Hire Verdict** report.
+/// - **Practice 30 Qs** (`InterviewSessionMode.practice30`): Balanced 30-question
+///   drill (Q1 always Self Intro).
 class ResumeInterviewCallScreen extends StatefulWidget {
   const ResumeInterviewCallScreen({
     super.key,
@@ -32,6 +36,8 @@ class ResumeInterviewCallScreen extends StatefulWidget {
     required this.curriculumStorage,
     required this.onCompleted,
     required this.onOpenMistakesTab,
+    this.sessionMode = InterviewSessionMode.practice30,
+    this.enableVideoCamera = false,
   });
 
   final ParsedResume resume;
@@ -40,6 +46,8 @@ class ResumeInterviewCallScreen extends StatefulWidget {
   final CurriculumStorageRepository curriculumStorage;
   final VoidCallback onCompleted;
   final VoidCallback onOpenMistakesTab;
+  final InterviewSessionMode sessionMode;
+  final bool enableVideoCamera;
 
   @override
   State<ResumeInterviewCallScreen> createState() =>
@@ -53,11 +61,16 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
   final ScrollController _scrollController = ScrollController();
 
   late final DateTime _startedAt;
+  late final List<ResumeInterviewQuestion> _activeQuestions;
   late final List<String> _answers;
   final List<ConversationEntry> _entries = <ConversationEntry>[];
+  final Set<String> _probedQuestionTexts = <String>{};
 
   int _currentQuestionIndex = 0;
   int _activePromptToken = 0;
+  int _elapsedSeconds = 0;
+  int? _lastTurnScore;
+  String? _lastTurnReaction;
   bool _isAdvancing = false;
   final Set<String> _askedKeysThisSession = <String>{};
   bool _tamilMode = true;
@@ -67,19 +80,41 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
   bool _isMuted = false;
   bool _showHint = false;
   bool _finishing = false;
+  bool _isCameraEnabled = false;
+  int _cameraFlipToken = 0;
   double _audioLevel = 0.14;
   String _livePartial = '';
   Timer? _restartTimer;
+  Timer? _elapsedTimer;
+
+  bool get _isMockMode =>
+      widget.sessionMode == InterviewSessionMode.mockInterview;
 
   ResumeInterviewQuestion get _currentQ =>
-      widget.resume.questions[_currentQuestionIndex];
+      _activeQuestions[_currentQuestionIndex];
+
+  String _formatClock(int totalSeconds) {
+    final m = (totalSeconds ~/ 60).toString().padLeft(2, '0');
+    final s = (totalSeconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
+  }
 
   @override
   void initState() {
     super.initState();
     _startedAt = DateTime.now();
     _tamilMode = widget.settings.tamilModeEnabled;
-    _answers = List<String>.filled(widget.resume.questions.length, '');
+    _isCameraEnabled = widget.enableVideoCamera;
+    _activeQuestions = _isMockMode
+        ? ResumeAnalyzerService.buildMockRound(widget.resume, mainQuestions: 8)
+        : List<ResumeInterviewQuestion>.from(widget.resume.questions);
+    _answers = List<String>.filled(_activeQuestions.length, '');
+    if (_isMockMode) {
+      _elapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+        if (!mounted || _finishing) return;
+        setState(() => _elapsedSeconds++);
+      });
+    }
     _initAndAskFirst();
   }
 
@@ -87,6 +122,7 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
   void dispose() {
     _finishing = true;
     _restartTimer?.cancel();
+    _elapsedTimer?.cancel();
     if (_speech.isListening) {
       unawaited(_speech.stop());
     }
@@ -179,16 +215,16 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
 
   Future<void> _askQuestion(int index) async {
     if (_finishing || !mounted) return;
-    if (index < 0 || index >= widget.resume.questions.length) {
+    if (index < 0 || index >= _activeQuestions.length) {
       await _finishAndScore();
       return;
     }
 
-    final q = widget.resume.questions[index];
+    final q = _activeQuestions[index];
     final qKey = ResumeAnalyzerService.questionKey(q);
     // Guarantee zero duplicate questions asked inside one session.
     if (!_askedKeysThisSession.add(qKey)) {
-      if (index + 1 < widget.resume.questions.length) {
+      if (index + 1 < _activeQuestions.length) {
         await _askQuestion(index + 1);
       } else {
         await _finishAndScore();
@@ -269,10 +305,66 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
       userName: widget.resume.candidateName,
     );
 
+    final hasMistake =
+        evaluated.feedback != null && evaluated.feedback!.isMistake;
+    final turnEval = _isMockMode
+        ? ResumeAnalyzerService.evaluateTurn(
+            question: _currentQ,
+            answer: cleaned,
+            alreadyProbed:
+                _currentQ.category == 'Follow-Up Probe' ||
+                _probedQuestionTexts.contains(_currentQ.question),
+            hasGrammarMistake: hasMistake,
+          )
+        : null;
+
+    if (turnEval != null && turnEval.triggerProbe) {
+      _probedQuestionTexts.add(_currentQ.question);
+      final probeItem = ResumeInterviewQuestion(
+        index: _currentQuestionIndex + 1,
+        category: 'Follow-Up Probe',
+        type: _currentQ.type,
+        difficulty: _currentQ.difficulty,
+        question: turnEval.probeQuestion,
+        focusKeyword: _currentQ.focusKeyword,
+        tip: 'Back up your first answer with a concrete edge case, metric, or trade-off.',
+        tamilTip:
+            'உங்கள் முதல் பதிலை ஒரு உண்மையான edge case, எண் அல்லது trade-off மூலம் உறுதிப்படுத்துங்கள்.',
+        modelAnswerHint: _currentQ.modelAnswerHint,
+        isResumeGrounded: _currentQ.isResumeGrounded,
+      );
+      _activeQuestions.insert(_currentQuestionIndex + 1, probeItem);
+      _answers.insert(_currentQuestionIndex + 1, '');
+      // Keep indices synchronized for accurate report labels.
+      for (var i = 0; i < _activeQuestions.length; i++) {
+        final item = _activeQuestions[i];
+        if (item.index != i) {
+          _activeQuestions[i] = ResumeInterviewQuestion(
+            index: i,
+            category: item.category,
+            question: item.question,
+            focusKeyword: item.focusKeyword,
+            tip: item.tip,
+            tamilTip: item.tamilTip,
+            modelAnswerHint: item.modelAnswerHint,
+            type: item.type,
+            codeSnippet: item.codeSnippet,
+            difficulty: item.difficulty,
+            followUpQuestion: item.followUpQuestion,
+            isResumeGrounded: item.isResumeGrounded,
+          );
+        }
+      }
+    }
+
     if (!mounted) return;
     setState(() {
       _isListening = false;
       _livePartial = '';
+      if (turnEval != null) {
+        _lastTurnScore = turnEval.score;
+        _lastTurnReaction = turnEval.reaction;
+      }
       _entries.add(
         ConversationEntry(
           id: 'ru_${DateTime.now().microsecondsSinceEpoch}',
@@ -281,7 +373,7 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
           timestamp: DateTime.now(),
         ),
       );
-      if (evaluated.feedback != null && evaluated.feedback!.isMistake) {
+      if (hasMistake) {
         _entries.add(
           ConversationEntry(
             id: 'rbw_${DateTime.now().microsecondsSinceEpoch}',
@@ -295,8 +387,8 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
     });
     _scrollToBottom();
 
-    // Advance smoothly to next question or finish & show Overall Score report.
-    if (_currentQuestionIndex < widget.resume.questions.length - 1) {
+    // Advance smoothly to next question (or newly inserted Follow-Up Probe!)
+    if (_currentQuestionIndex < _activeQuestions.length - 1) {
       const transitions = <String>[
         'Got it! Moving on to the next question.',
         'Nice answer, thank you! Here is your next question.',
@@ -306,7 +398,8 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
         'Good point! On to our next question.',
       ];
       await _tts.speak(
-        transitions[_currentQuestionIndex % transitions.length],
+        turnEval?.reaction ??
+            transitions[_currentQuestionIndex % transitions.length],
       );
       if (!mounted || _finishing || token != _activePromptToken) {
         _isAdvancing = false;
@@ -324,21 +417,46 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
     if (_finishing) return;
     _finishing = true;
     _restartTimer?.cancel();
+    _elapsedTimer?.cancel();
     if (_speech.isListening) {
       await _speech.stop();
     }
     await _tts.stop();
 
-    final report = ResumeAnalyzerService.evaluateInterview(
-      resume: widget.resume,
-      userAnswersByQuestion: _answers,
-      tamilModeEnabled: _tamilMode,
+    final evaluatedResume = ParsedResume(
+      fileName: widget.resume.fileName,
+      rawText: widget.resume.rawText,
+      candidateName: widget.resume.candidateName,
+      detectedRole: widget.resume.detectedRole,
+      experienceSummary: widget.resume.experienceSummary,
+      skills: widget.resume.skills,
+      projects: widget.resume.projects,
+      experienceHighlights: widget.resume.experienceHighlights,
+      education: widget.resume.education,
+      questions: _activeQuestions,
+      questionBank: widget.resume.questionBank,
+      detectedDomains: widget.resume.detectedDomains,
+      resumeClaims: widget.resume.resumeClaims,
+      detectedYears: widget.resume.detectedYears,
+      seniority: widget.resume.seniority,
+      activeFocusType: widget.resume.activeFocusType,
+      analyzedAt: widget.resume.analyzedAt,
     );
 
-    // Remember the non-Self-Intro questions used so the next interview
-    // generates a fresh, different set of Q2–Q30 questions!
-    final askedNonIntroKeys = widget.resume.questions
+    final durationSec = DateTime.now().difference(_startedAt).inSeconds;
+    final report = ResumeAnalyzerService.evaluateInterview(
+      resume: evaluatedResume,
+      userAnswersByQuestion: _answers,
+      tamilModeEnabled: _tamilMode,
+      sessionMode: widget.sessionMode,
+      durationSeconds: durationSec,
+    );
+
+    // Remember the non-Self-Intro main questions used so future rounds serve
+    // fresh questions (exclude dynamically inserted Follow-Up Probes).
+    final askedNonIntroKeys = _activeQuestions
         .skip(1)
+        .where((q) => q.category != 'Follow-Up Probe')
         .map(ResumeAnalyzerService.questionKey);
     await widget.curriculumStorage.markResumeQuestionsUsed(askedNonIntroKeys);
     await widget.curriculumStorage.saveInterviewReport(report);
@@ -445,11 +563,12 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final total = widget.resume.questions.length;
+    final total = _activeQuestions.length;
     final progress = (_currentQuestionIndex + 1) / total;
+    final isVideo = widget.enableVideoCamera;
 
     return Scaffold(
-      backgroundColor: AppColors.surface,
+      backgroundColor: isVideo ? const Color(0xFF060913) : AppColors.surface,
       body: SafeArea(
         child: Column(
           children: <Widget>[
@@ -459,17 +578,24 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                 children: <Widget>[
                   IconButton(
                     onPressed: _finishAndScore,
-                    icon: const Icon(Icons.chevron_left_rounded),
+                    icon: Icon(
+                      Icons.chevron_left_rounded,
+                      color: isVideo ? Colors.white : AppColors.textPrimary,
+                    ),
                   ),
                   Expanded(
                     child: Column(
                       children: <Widget>[
                         Text(
-                          'Q${_currentQuestionIndex + 1} / $total • ${_currentQ.category}',
-                          style: const TextStyle(
-                            fontSize: 13.5,
+                          _isMockMode
+                              ? 'Mock ${_formatClock(_elapsedSeconds)} • Q${_currentQuestionIndex + 1}/$total • ${_currentQ.category}'
+                              : 'Q${_currentQuestionIndex + 1} / $total • ${_currentQ.category}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.8,
                             fontWeight: FontWeight.w800,
-                            color: AppColors.textPrimary,
+                            color: isVideo ? Colors.white : AppColors.textPrimary,
                           ),
                         ),
                         const SizedBox(height: 4),
@@ -478,9 +604,11 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                           child: LinearProgressIndicator(
                             value: progress,
                             minHeight: 5,
-                            backgroundColor: AppColors.surfaceSoft,
+                            backgroundColor: isVideo
+                                ? Colors.white.withValues(alpha: 0.14)
+                                : AppColors.surfaceSoft,
                             valueColor: const AlwaysStoppedAnimation<Color>(
-                              AppColors.emerald,
+                              AppColors.emeraldBright,
                             ),
                           ),
                         ),
@@ -499,7 +627,11 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                         gradient: _tamilMode
                             ? AppColors.bilingualToggleGradient
                             : null,
-                        color: _tamilMode ? null : AppColors.surfaceSoft,
+                        color: _tamilMode
+                            ? null
+                            : isVideo
+                            ? Colors.white.withValues(alpha: 0.14)
+                            : AppColors.surfaceSoft,
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
@@ -507,7 +639,7 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                         style: TextStyle(
                           fontSize: 10.5,
                           fontWeight: FontWeight.w800,
-                          color: _tamilMode
+                          color: _tamilMode || isVideo
                               ? Colors.white
                               : AppColors.textSecondary,
                         ),
@@ -517,6 +649,101 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                 ],
               ),
             ),
+            if (isVideo) ...<Widget>[
+              Expanded(
+                child: VideoMockStage(
+                  candidateName: widget.resume.candidateName,
+                  detectedRole: widget.resume.detectedRole,
+                  currentQuestion: _currentQ,
+                  questionIndex: _currentQuestionIndex,
+                  totalQuestions: total,
+                  audioLevel: _audioLevel,
+                  isSpeaking: _isSpeaking,
+                  isListening: _isListening,
+                  isMuted: _isMuted,
+                  isCameraEnabled: _isCameraEnabled,
+                  cameraFlipToken: _cameraFlipToken,
+                  liveUserSpeech: _livePartial,
+                  elapsedLabel: _formatClock(_elapsedSeconds),
+                  lastTurnScore: _lastTurnScore,
+                  lastTurnReaction: _lastTurnReaction,
+                  onToggleCamera: () =>
+                      setState(() => _isCameraEnabled = !_isCameraEnabled),
+                ),
+              ),
+              if (_showHint)
+                Container(
+                  margin: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                  constraints: const BoxConstraints(maxHeight: 190),
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF151C36),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: Colors.white.withValues(alpha: 0.14),
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          'Tip: ${_currentQ.tip}',
+                          style: const TextStyle(
+                            fontSize: 11.8,
+                            fontWeight: FontWeight.w700,
+                            color: Colors.white,
+                          ),
+                        ),
+                        if (_tamilMode && _currentQ.tamilTip.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 3),
+                          Text(
+                            _currentQ.tamilTip,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFFC4B5FD),
+                            ),
+                          ),
+                        ],
+                        const SizedBox(height: 4),
+                        Text(
+                          'Sample: "${_currentQ.modelAnswerHint}"',
+                          style: const TextStyle(
+                            fontSize: 11.4,
+                            color: Color(0xFFCBD5E1),
+                          ),
+                        ),
+                        if (_currentQ.followUpQuestion.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 5),
+                          Text(
+                            'Follow-Up Probe: ${_currentQ.followUpQuestion}',
+                            style: const TextStyle(
+                              fontSize: 11.2,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.amber,
+                            ),
+                          ),
+                        ],
+                        if (_currentQ.codeSnippet.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 6),
+                          SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: SelectableText(
+                              _currentQ.codeSnippet,
+                              style: const TextStyle(
+                                fontFamily: 'monospace',
+                                fontSize: 10.6,
+                                height: 1.38,
+                                color: Color(0xFFE2E8F0),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+            ] else
             Expanded(
               child: ListView(
                 controller: _scrollController,
@@ -546,6 +773,47 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                       ),
                     ),
                   ),
+                  if (_isMockMode && _lastTurnScore != null) ...<Widget>[
+                    const SizedBox(height: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 7,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _lastTurnScore! >= 8
+                            ? AppColors.emeraldSoft
+                            : AppColors.amberSoft,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        children: <Widget>[
+                          Text(
+                            'Last Turn: $_lastTurnScore/10',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                              color: _lastTurnScore! >= 8
+                                  ? AppColors.emerald
+                                  : AppColors.amberDark,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              _lastTurnReaction ?? '',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11.2,
+                                color: AppColors.textPrimary,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                   if (_showHint) ...<Widget>[
                     const SizedBox(height: 10),
                     Container(
@@ -582,6 +850,40 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                               color: AppColors.textSecondary,
                             ),
                           ),
+                          if (_currentQ.followUpQuestion.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 6),
+                            Text(
+                              'Follow-Up Probe: ${_currentQ.followUpQuestion}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.amberDark,
+                              ),
+                            ),
+                          ],
+                          if (_currentQ.codeSnippet.isNotEmpty) ...<Widget>[
+                            const SizedBox(height: 8),
+                            Container(
+                              width: double.infinity,
+                              decoration: BoxDecoration(
+                                color: const Color(0xFF0F172A),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: SingleChildScrollView(
+                                scrollDirection: Axis.horizontal,
+                                padding: const EdgeInsets.all(10),
+                                child: SelectableText(
+                                  _currentQ.codeSnippet,
+                                  style: const TextStyle(
+                                    fontFamily: 'monospace',
+                                    fontSize: 11,
+                                    height: 1.4,
+                                    color: Color(0xFFE2E8F0),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -623,9 +925,15 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
             ),
             Container(
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-              decoration: const BoxDecoration(
-                color: AppColors.surface,
-                border: Border(top: BorderSide(color: AppColors.divider)),
+              decoration: BoxDecoration(
+                color: isVideo ? const Color(0xFF0E1426) : AppColors.surface,
+                border: Border(
+                  top: BorderSide(
+                    color: isVideo
+                        ? Colors.white.withValues(alpha: 0.1)
+                        : AppColors.divider,
+                  ),
+                ),
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -653,6 +961,18 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                           }
                         },
                       ),
+                      if (isVideo && _isCameraEnabled) ...<Widget>[
+                        const SizedBox(width: 8),
+                        ActionChip(
+                          avatar: const Icon(
+                            Icons.flip_camera_ios_rounded,
+                            size: 16,
+                          ),
+                          label: const Text('Flip'),
+                          onPressed: () =>
+                              setState(() => _cameraFlipToken++),
+                        ),
+                      ],
                     ],
                   ),
                   const SizedBox(height: 10),
@@ -664,6 +984,27 @@ class _ResumeInterviewCallScreenState extends State<ResumeInterviewCallScreen> {
                         icon: const Icon(Icons.lightbulb_rounded),
                         tooltip: 'Hint',
                       ),
+                      if (isVideo)
+                        IconButton.filled(
+                          onPressed: () => setState(
+                            () => _isCameraEnabled = !_isCameraEnabled,
+                          ),
+                          style: IconButton.styleFrom(
+                            backgroundColor: _isCameraEnabled
+                                ? Colors.white.withValues(alpha: 0.18)
+                                : AppColors.coral,
+                            foregroundColor: Colors.white,
+                            minimumSize: const Size(52, 52),
+                          ),
+                          icon: Icon(
+                            _isCameraEnabled
+                                ? Icons.videocam_rounded
+                                : Icons.videocam_off_rounded,
+                          ),
+                          tooltip: _isCameraEnabled
+                              ? 'Turn camera off'
+                              : 'Turn camera on',
+                        ),
                       GestureDetector(
                         onTap: () {
                           if (_isSpeaking) {
